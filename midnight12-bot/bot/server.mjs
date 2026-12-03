@@ -5,6 +5,7 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleUpdate } from "./engine.mjs";
 import { createPostgresProgressStore } from "./progress-store.mjs";
+import { createPaymentHandlers } from "./payments.mjs";
 
 const botDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(botDir, "..");
@@ -77,6 +78,14 @@ async function editMessage(action, token) {
   if (response.status === 400 && /message is not modified/iu.test(result?.description ?? "")) {
     return result;
   }
+  if (response.status === 400 && /there is no text in the message to edit/iu.test(result?.description ?? "")) {
+    return callTelegram("sendMessage", {
+      chat_id: action.chatId,
+      text: action.text,
+      ...(action.replyMarkup ? { reply_markup: action.replyMarkup } : {}),
+      disable_web_page_preview: true,
+    }, token);
+  }
   if (!response.ok || !result?.ok) {
     throw new Error(`Telegram editMessageText failed (${response.status})`);
   }
@@ -114,7 +123,16 @@ export function createBotServer({
   token = process.env.TELEGRAM_BOT_TOKEN,
   webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET,
   previewMode = process.env.BOT_PREVIEW_MODE === "1",
+  requireAccess = process.env.BOT_REQUIRE_ACCESS === "1",
+  paymentUrl = process.env.PAYMENT_URL || "",
   timeZone = process.env.BOT_TIME_ZONE || "Europe/Moscow",
+  getNow = () => new Date(),
+  yooKassaShopId = process.env.YOOKASSA_SHOP_ID || "",
+  yooKassaSecretKey = process.env.YOOKASSA_SECRET_KEY || "",
+  publicBaseUrl = process.env.PUBLIC_BASE_URL || "https://midnight12case.ru",
+  botUsername = process.env.TELEGRAM_BOT_USERNAME || "midnight12_case_bot",
+  vatCode = Number(process.env.YOOKASSA_VAT_CODE || 1),
+  taxSystemCode = process.env.YOOKASSA_TAX_SYSTEM_CODE ? Number(process.env.YOOKASSA_TAX_SYSTEM_CODE) : undefined,
   progressStore,
 } = {}) {
   if (!token) throw new Error("Set TELEGRAM_BOT_TOKEN in the server environment.");
@@ -122,11 +140,52 @@ export function createBotServer({
     throw new Error("Set TELEGRAM_WEBHOOK_SECRET (1–256 characters: letters, digits, _ or -).");
   }
   const store = progressStore ?? createPostgresProgressStore();
+  const payments = createPaymentHandlers({
+    shopId: yooKassaShopId,
+    secretKey: yooKassaSecretKey,
+    publicBaseUrl,
+    botUsername,
+    vatCode,
+    taxSystemCode,
+    progressStore: store,
+  });
 
   return createServer(async (request, response) => {
-    const pathname = new URL(request.url, "http://localhost").pathname;
+    const parsedUrl = new URL(request.url, "http://localhost");
+    const pathname = parsedUrl.pathname;
     if (request.method === "GET" && pathname === "/health") {
       return sendJson(response, 200, { ok: true, service: "12-days-telegram-bot" });
+    }
+    if (request.method === "POST" && pathname === "/payments/create") {
+      try {
+        const body = await readJsonBody(request);
+        const res = await payments.handleCreate(body);
+        return sendJson(response, res.statusCode, res.body);
+      } catch (error) {
+        const status = error instanceof SyntaxError ? 400 : 500;
+        console.error(`Payment creation failed (${error?.code ?? error?.name ?? "Error"}).`);
+        return sendJson(response, status, { ok: false, error: status === 400 ? "invalid_json" : "payment_create_failed" });
+      }
+    }
+    if (request.method === "POST" && pathname === "/payments/yookassa/webhook") {
+      try {
+        const body = await readJsonBody(request);
+        const res = await payments.handleWebhook(body);
+        return sendJson(response, res.statusCode, res.body);
+      } catch (error) {
+        const status = error instanceof SyntaxError ? 400 : 500;
+        console.error(`YooKassa webhook failed (${error?.code ?? error?.name ?? "Error"}).`);
+        return sendJson(response, status, { ok: false, error: status === 400 ? "invalid_json" : "payment_webhook_failed" });
+      }
+    }
+    if (request.method === "GET" && pathname === "/payments/status") {
+      try {
+        const res = await payments.handleStatus(parsedUrl.searchParams);
+        return sendJson(response, res.statusCode, res.body);
+      } catch (error) {
+        console.error(`Payment status check failed (${error?.code ?? error?.name ?? "Error"}).`);
+        return sendJson(response, 500, { ok: false, error: "payment_status_failed" });
+      }
     }
     if (request.method !== "POST" || pathname !== "/telegram/webhook") {
       return sendJson(response, 404, { ok: false, error: "not_found" });
@@ -144,7 +203,10 @@ export function createBotServer({
       const result = await store.processUpdate(
         update.update_id,
         (transactionStore) => handleUpdate(update, {
+          now: getNow(),
           previewMode,
+          requireAccess,
+          paymentUrl,
           timeZone,
           progressStore: transactionStore,
         }),

@@ -13,6 +13,10 @@
     "test": "node --test",
     "simulate": "node scripts/simulator.mjs",
     "simulate:all": "node scripts/simulate-all.mjs",
+    "codes:generate": "node scripts/generate-access-codes.mjs",
+    "webhook:set": "node scripts/set-webhook.mjs set",
+    "webhook:info": "node scripts/set-webhook.mjs info",
+    "webhook:delete": "node scripts/set-webhook.mjs delete",
     "cards": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-evidence-cards.ps1"
   },
   "dependencies": {

@@ -119,3 +119,45 @@ test("/archive в личном чате строит список с кнопк�
   assert.ok(buttons.some((button) => button.callback_data === "ar:c:1:all:0"));
   assert.ok(buttons.some((button) => button.text === "[Все]"));
 });
+
+test("кнопка возврата под фото-уликой отправляет новое сообщение вместо editMessage", async () => {
+  const state = stores([{ case_id: 8, status: "in_progress" }]);
+  const photoQuery = {
+    id: "q-photo",
+    data: "ar:c:8:all:0",
+    from: { id: 1001 },
+    message: {
+      message_id: 88,
+      chat: { id: 42, type: "private" },
+      photo: [{ file_id: "abc" }],
+      caption: "Дело 08 · ВИДЕОКАМЕРА H-3",
+    },
+  };
+  const actions = await handleArchiveCallback(photoQuery, { cases: CASES, ...state });
+  assert.equal(actions[0].type, "callbackAck");
+  assert.equal(actions[1].type, "message");
+  assert.match(actions[1].text, /ДЕЛО 08/u);
+});
+
+test("callback архива в групповом чате не раскрывает прогресс", async () => {
+  let readCalled = false;
+  const groupQuery = {
+    id: "q-group",
+    data: "ar:l:all:0",
+    from: { id: 1001 },
+    message: { message_id: 90, chat: { id: -100500, type: "supergroup" } },
+  };
+  const actions = await handleArchiveCallback(groupQuery, {
+    cases: CASES,
+    progressStore: {
+      async getProgress() {
+        readCalled = true;
+        return [];
+      },
+    },
+  });
+  assert.equal(readCalled, false);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, "callbackAck");
+  assert.match(actions[0].text, /только в личном чате/u);
+});

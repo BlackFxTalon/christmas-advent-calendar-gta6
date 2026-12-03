@@ -1,19 +1,30 @@
 import { CASES, getCaseById } from "./cases.mjs";
 import { handleArchiveCommand, handleArchiveCallback } from "./archive.mjs";
+import { ACCESS_TOKEN_PREFIX } from "./access.mjs";
 
+const LAUNCH_YEAR = 2026;
 const FIRST_DAY = 20;
 const LAST_DAY = 31;
+
+const START_KEYBOARD = {
+  inline_keyboard: [
+    [{ text: "Получить дело на сегодня", callback_data: "today" }],
+    [{ text: "Архив улик", callback_data: "ar:l:all:0" }],
+    [{ text: "Как играть", callback_data: "help" }],
+  ],
+};
 
 const HELP_TEXT = [
   "Команды:",
   "/today — получить дело по календарю адвента",
   "/progress — посмотреть сохранённый прогресс",
   "/archive — архив уже открытых дел и улик",
+  "/activate <код> — активировать оплаченный или подарочный доступ",
   "/hint 1 — запросить первую подсказку к делу 1 (или нажать кнопку под делом)",
   "/case 1 — открыть дело вручную только в закрытом тестовом режиме",
   "",
   "Чтобы бот понял ответ, отправь его ответом на сообщение с загадкой.",
-  "Дела открываются с 20 по 31 декабря; ответ можно отправить в любой момент.",
+  "Дело №01 доступно сразу бесплатно. После активации доступа каждый день открывается новое дело; ответ можно отправить в любой момент.",
 ].join("\n");
 
 function getDateParts(date, timeZone) {
@@ -31,6 +42,26 @@ export function getAvailableCaseId(date = new Date(), timeZone = "Europe/Moscow"
   if (month !== 12 || day < FIRST_DAY || day > LAST_DAY) return null;
   const caseId = day - (FIRST_DAY - 1);
   return caseId >= 1 && caseId <= CASES.length ? caseId : null;
+}
+
+function getCalendarDayIndex(date, timeZone) {
+  const { year, month, day } = getDateParts(date, timeZone);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+}
+
+export function getPersonalUnlockedCaseId(startDate, now = new Date(), timeZone = "Europe/Moscow", { bonusCase = false } = {}) {
+  const start = startDate instanceof Date ? startDate : new Date(startDate);
+  if (Number.isNaN(start.getTime())) return 1;
+  const elapsedDays = Math.max(0, getCalendarDayIndex(now, timeZone) - getCalendarDayIndex(start, timeZone));
+  return Math.min(CASES.length, elapsedDays + (bonusCase ? 2 : 1));
+}
+
+export function getMaxUnlockedCaseId(date = new Date(), timeZone = "Europe/Moscow", launchYear = LAUNCH_YEAR) {
+  const { year, month, day } = getDateParts(date, timeZone);
+  if (year < launchYear) return 0;
+  if (year > launchYear) return CASES.length;
+  if (month < 12 || day < FIRST_DAY) return 0;
+  return Math.min(CASES.length, day - (FIRST_DAY - 1));
 }
 
 export function normalizeAnswer(text) {
@@ -77,18 +108,20 @@ function acceptedClocks(item) {
   return [...new Set((item.answers ?? []).map(parseClock).filter((value) => value != null))];
 }
 
-function acceptedMoments(item) {
-  return [...new Set((item.answers ?? []).map(parseMoment).filter(Boolean).map((value) => value.seconds))];
-}
-
 function normalizeMoney(text) {
-  const digits = String(text ?? "").replace(/[^\d]/gu, "");
+  const normalized = String(text ?? "").normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
+  const thousandsMatch = normalized.match(/^(?:[$€₽]\s*)?(\d+(?:[.,]\d+)?)\s*(?:тысяч[иа]?|тыс\.?|[кk])(?=$|[\s.,!?;:)\-$€₽])/iu);
+  if (thousandsMatch) {
+    const numeric = Number(thousandsMatch[1].replace(",", "."));
+    if (Number.isFinite(numeric)) return String(Math.round(numeric * 1000));
+  }
+  const digits = normalized.replace(/[^\d]/gu, "");
   return digits === "" ? null : digits.replace(/^0+(?=\d)/u, "");
 }
 
 function defaultFormatError(item) {
-  if (item.answerType === "clock") return "Нужен строгий формат чч:мм, например 23:46. Такая попытка не засчитана.";
-  if (item.answerType === "moment") return "Укажи дату и время, например 20 декабря, 11:48:12, или хотя бы время 11:48.";
+  if (item.answerType === "clock") return "Нужен строгий формат чч:мм, например 21:15. Такая попытка не засчитана.";
+  if (item.answerType === "moment") return "Укажи дату и время, например 21 декабря, 09:15:00, или хотя бы время 09:15.";
   return "Не удалось разобрать ответ. Проверь формат и попробуй снова.";
 }
 
@@ -121,8 +154,10 @@ export function evaluateAnswer(caseId, answer) {
     }
     const trap = item.traps ? Object.entries(item.traps).find(([key]) => parseMoment(key)?.seconds === parsed.seconds) : null;
     if (trap) return { status: "trap", correct: false, message: trap[1] };
-    const dayMatches = parsed.day == null || parsed.day === 20;
-    if (dayMatches && acceptedMoments(item).includes(parsed.seconds)) {
+    const accepted = (item.answers ?? []).map(parseMoment).filter(Boolean);
+    const allowedDays = new Set(accepted.map((value) => value.day).filter((day) => day != null));
+    const dayMatches = parsed.day == null || allowedDays.size === 0 || allowedDays.has(parsed.day);
+    if (dayMatches && accepted.some((value) => value.seconds === parsed.seconds)) {
       return { status: "correct", correct: true, message: item.correct };
     }
     return { status: "incorrect", correct: false, message: item.incorrect };
@@ -131,7 +166,7 @@ export function evaluateAnswer(caseId, answer) {
   if (item.answerType === "money") {
     const normalized = normalizeMoney(raw);
     if (normalized == null) {
-      return { status: "invalid", correct: false, message: item.formatError ?? "Назови сумму числом, например 4000." };
+      return { status: "invalid", correct: false, message: item.formatError ?? "Назови сумму числом, например 2500." };
     }
     if ((item.answers ?? []).some((candidate) => normalizeMoney(candidate) === normalized)) {
       return { status: "correct", correct: true, message: item.correct };
@@ -143,7 +178,8 @@ export function evaluateAnswer(caseId, answer) {
   if (normalized === "") {
     return { status: "invalid", correct: false, message: item.formatError ?? defaultFormatError(item) };
   }
-  const matched = (item.answers ?? []).some((candidate) => normalizeAnswer(candidate) === normalized);
+  const matched = (item.answers ?? []).some((candidate) => normalizeAnswer(candidate) === normalized)
+    || (item.matchPatterns ?? []).some((pattern) => pattern.test(raw));
   return matched
     ? { status: "correct", correct: true, message: item.correct }
     : { status: "incorrect", correct: false, message: item.incorrect };
@@ -214,15 +250,126 @@ function missingPlayerMessage(chatId) {
   return chatMessage(chatId, "Не удалось определить Telegram-пользователя. Открой бота в личном чате и повтори действие.");
 }
 
-async function issueToday(chatId, playerId, now, timeZone, progressStore) {
-  const id = getAvailableCaseId(now, timeZone);
-  if (!id) {
+async function isCaseUnlockedForPlayer(playerId, caseId, progressStore, previewMode) {
+  if (previewMode) return true;
+  const rows = await progressStore.getProgress(playerId);
+  return rows.some((row) => Number(row.case_id) === Number(caseId));
+}
+
+function paywallMessage(chatId, nextCaseId, paymentUrl) {
+  const lines = [
+    `Бесплатное демо (дело №01) пройдено. Чтобы открыть дело №${String(nextCaseId).padStart(2, "0")} и продолжить расследование до финала, нужен доступ к полному пакету.`,
+    "",
+    "Если у тебя уже есть подарочная ссылка или код активации — перейди по ссылке или отправь /activate <код>.",
+  ];
+  if (paymentUrl) {
+    lines.push("", `Оформить доступ: ${paymentUrl}`);
+  }
+  return chatMessage(chatId, lines.join("\n"));
+}
+
+async function handleActivation(chatId, chatType, playerId, rawToken, progressStore) {
+  if (chatType !== "private") {
+    return chatMessage(chatId, "Активация кода доступа работает только в личном чате с ботом.");
+  }
+  if (!playerId) return missingPlayerMessage(chatId);
+  if (!rawToken) {
+    return chatMessage(chatId, "Укажи код активации, например: /activate p_ваш_код — или перейди по полученной ссылке.");
+  }
+  if (typeof progressStore.redeemAccessToken !== "function") {
+    return chatMessage(chatId, "Проверка кодов доступа сейчас отключена на сервере.");
+  }
+
+  const result = await progressStore.redeemAccessToken(playerId, rawToken);
+  if (result.status === "activated") {
     return chatMessage(
       chatId,
-      "Календарь адвента открыт с 20 по 31 декабря. Сегодня новое дело не выдаётся. В закрытом тестовом режиме любое дело можно открыть командой /case N.",
+      "Доступ к расследованию «12 дней до полуночи» активирован! Все дела по календарю теперь открыты для твоего аккаунта. Нажми «Получить дело на сегодня» или введи /today.",
+      START_KEYBOARD,
     );
   }
-  return issueCase(chatId, playerId, getCaseById(id), progressStore);
+  if (result.status === "already_active_by_you") {
+    return chatMessage(
+      chatId,
+      "Этот доступ уже активирован на твоём аккаунте. Можешь продолжать расследование командой /today.",
+      START_KEYBOARD,
+    );
+  }
+  if (result.status === "already_used") {
+    return chatMessage(
+      chatId,
+      "Этот код доступа уже активирован на другом аккаунте Telegram. Если это ошибка, напиши в поддержку.",
+    );
+  }
+  if (result.status === "revoked") {
+    return chatMessage(
+      chatId,
+      "Этот код доступа был отозван и больше не действует. Если это ошибка, напиши в поддержку.",
+    );
+  }
+  return chatMessage(
+    chatId,
+    "Код доступа не найден или указан с ошибкой. Проверь ссылку или скопируй код целиком (он начинается с p_).",
+  );
+}
+
+async function issueToday(chatId, playerId, {
+  now,
+  timeZone,
+  progressStore,
+  requireAccess = false,
+  paymentUrl = "",
+  previewMode = false,
+}) {
+  const rows = await progressStore.getProgress(playerId);
+  const completedIds = new Set(rows.filter((row) => row.status === "completed").map((row) => Number(row.case_id)));
+
+  // Demo case #01 is always open immediately on any date.
+  if (!completedIds.has(1)) {
+    return issueCase(chatId, playerId, getCaseById(1), progressStore);
+  }
+
+  let maxCaseId = 1;
+  if (requireAccess && !previewMode) {
+    let access = null;
+    if (typeof progressStore.getActiveAccess === "function") {
+      access = await progressStore.getActiveAccess(playerId);
+    } else if (typeof progressStore.hasActiveAccess === "function" && await progressStore.hasActiveAccess(playerId)) {
+      access = { redeemedAt: now };
+    }
+    if (!access) {
+      return paywallMessage(chatId, 2, paymentUrl);
+    }
+    // Case #02 unlocks immediately on activation day; cases #03–12 open one per day after that.
+    maxCaseId = getPersonalUnlockedCaseId(access.redeemedAt ?? now, now, timeZone, { bonusCase: true });
+  } else {
+    const earliest = rows
+      .map((row) => (row.started_at ? new Date(row.started_at) : null))
+      .filter((date) => date && !Number.isNaN(date.getTime()))
+      .sort((a, b) => a.getTime() - b.getTime())[0];
+    maxCaseId = getPersonalUnlockedCaseId(earliest ?? now, now, timeZone);
+  }
+
+  let nextCaseId = null;
+  for (let id = 1; id <= maxCaseId; id += 1) {
+    if (!completedIds.has(id)) {
+      nextCaseId = id;
+      break;
+    }
+  }
+  if (nextCaseId == null) {
+    if (maxCaseId < CASES.length) {
+      return chatMessage(
+        chatId,
+        `Все открытые дела до №${String(maxCaseId).padStart(2, "0")} уже решены. Следующее дело откроется завтра. Прошлые улики всегда доступны в /archive.`,
+      );
+    }
+    return chatMessage(
+      chatId,
+      "Все 12 дел расследования уже раскрыты. Пересмотреть улики можно в /archive, а статистику — в /progress.",
+    );
+  }
+  return issueCase(chatId, playerId, getCaseById(nextCaseId), progressStore);
 }
 
 function formatProgress(rows) {
@@ -252,7 +399,7 @@ async function handleCallback(update, options) {
 
   if (query.data === "today") {
     if (!playerId) return [ack, ...missingPlayerMessage(chatId)];
-    return [ack, ...await issueToday(chatId, playerId, options.now, options.timeZone, options.progressStore)];
+    return [ack, ...await issueToday(chatId, playerId, options)];
   }
   if (query.data === "help") return [ack, ...chatMessage(chatId, HELP_TEXT)];
   if (String(query.data ?? "").startsWith("ar:")) {
@@ -269,6 +416,9 @@ async function handleCallback(update, options) {
   const step = Number(match[2]);
   if (!item || step < 1 || step > 3) return [ack, ...chatMessage(chatId, "Эта подсказка недоступна.")];
   if (!playerId) return [ack, ...missingPlayerMessage(chatId)];
+  if (!await isCaseUnlockedForPlayer(playerId, item.id, options.progressStore, options.previewMode)) {
+    return [{ ...ack, text: "Это дело ещё не открыто." }];
+  }
 
   await options.progressStore.recordHint(playerId, item.id, step);
   const text = `Подсказка ${step} из 3 · дело №${String(item.id).padStart(2, "0")}\n\n${item.hints[step - 1]}`;
@@ -280,10 +430,13 @@ export async function handleUpdate(update, {
   now = new Date(),
   timeZone = "Europe/Moscow",
   previewMode = false,
+  requireAccess = false,
+  paymentUrl = "",
   progressStore,
 } = {}) {
   if (!progressStore) throw new Error("A progressStore is required.");
-  if (update?.callback_query) return handleCallback(update, { now, timeZone, progressStore });
+  const context = { now, timeZone, previewMode, requireAccess, paymentUrl, progressStore };
+  if (update?.callback_query) return handleCallback(update, context);
 
   const message = update?.message;
   if (!message || message.chat?.id == null || typeof message.text !== "string") return [];
@@ -291,13 +444,18 @@ export async function handleUpdate(update, {
   const chatId = message.chat.id;
   const playerId = getPlayerId(update);
   const text = message.text.trim();
-  const command = text.match(/^\/(start|help|today|progress|archive|case|hint)(?:@\w+)?(?:\s+(.*))?$/iu);
+  const command = text.match(/^\/(start|help|today|progress|archive|case|hint|activate)(?:@\w+)?(?:\s+(.*))?$/iu);
   const name = command?.[1]?.toLocaleLowerCase("ru-RU");
   const args = (command?.[2] ?? "").trim();
 
   if (name === "start") {
-    const keyboard = { inline_keyboard: [[{ text: "Получить дело на сегодня", callback_data: "today" }], [{ text: "Архив улик", callback_data: "ar:l:all:0" }], [{ text: "Как играть", callback_data: "help" }]] };
-    return chatMessage(chatId, "Детектив «12 дней до полуночи»\n\nКаждый день — новая улика. Решай загадку сообщением-ответом; если застрял, используй кнопку подсказки. Прогресс сохраняется автоматически.", keyboard);
+    if (args.startsWith(ACCESS_TOKEN_PREFIX)) {
+      return handleActivation(chatId, message.chat.type, playerId, args, progressStore);
+    }
+    return chatMessage(chatId, "Детектив «12 дней до полуночи»\n\nКаждый день — новая улика. Решай загадку сообщением-ответом; если застрял, используй кнопку подсказки. Прогресс сохраняется автоматически.", START_KEYBOARD);
+  }
+  if (name === "activate") {
+    return handleActivation(chatId, message.chat.type, playerId, args, progressStore);
   }
   if (name === "help") return chatMessage(chatId, HELP_TEXT);
 
@@ -315,7 +473,7 @@ export async function handleUpdate(update, {
 
   if (name === "today") {
     if (!playerId) return missingPlayerMessage(chatId);
-    return issueToday(chatId, playerId, now, timeZone, progressStore);
+    return issueToday(chatId, playerId, context);
   }
 
   if (name === "case") {
@@ -335,6 +493,9 @@ export async function handleUpdate(update, {
     const item = getCaseById(id);
     if (!item || step < 1 || step > 3) return chatMessage(chatId, `Укажи номер дела от 1 до ${CASES.length}: /hint 1, /hint 2 или /hint 3.`);
     if (!playerId) return missingPlayerMessage(chatId);
+    if (!await isCaseUnlockedForPlayer(playerId, item.id, progressStore, previewMode)) {
+      return chatMessage(chatId, "Это дело ещё не открыто. Сначала получи его командой /today.");
+    }
     await progressStore.recordHint(playerId, item.id, step);
     const markup = step < 3 ? hintKeyboard(item.id, step + 1) : undefined;
     return chatMessage(chatId, `Подсказка ${step} из 3 · дело №${String(item.id).padStart(2, "0")}\n\n${item.hints[step - 1]}`, markup);
@@ -344,9 +505,15 @@ export async function handleUpdate(update, {
   if (!replyCaseId) {
     return chatMessage(chatId, "Чтобы я понял, к какому делу относится ответ, ответь на сообщение с загадкой. Команды: /today, /progress, /help.");
   }
+  if (message.reply_to_message?.from?.is_bot === false) {
+    return chatMessage(chatId, "Ответь именно на сообщение бота с загадкой, чтобы я засчитал решение.");
+  }
   const item = getCaseById(replyCaseId);
   if (!item) return chatMessage(chatId, "Это дело ещё не подключено к боту.");
   if (!playerId) return missingPlayerMessage(chatId);
+  if (!await isCaseUnlockedForPlayer(playerId, item.id, progressStore, previewMode)) {
+    return chatMessage(chatId, "Это дело ещё не открыто. Сначала получи его командой /today.");
+  }
 
   const result = evaluateAnswer(item, text);
   if (result.status === "invalid") return chatMessage(chatId, result.message);
