@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Инструкция по активации доступа к Telegram-боту «12 дней до полуночи»" />
+    <meta name="robots" content="noindex" />
+    <title>Активация доступа — 12 дней до полуночи</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="section-shell legal-page">
+      <a class="text-link" href="/">← Вернуться на лендинг</a>
+      <p class="eyebrow" style="margin-top:40px">ЗАПУСК РАССЛЕДОВАНИЯ</p>
+      <h1>Как активировать доступ</h1>
+      <p class="legal-page__notice">Спасибо за покупку! Доступ к расследованию «12 дней до полуночи» активируется по одноразовой ссылке или коду вида <code>p_…</code>.</p>
+
+      <section id="order-box" hidden style="margin:24px 0 32px;padding:24px;border:1px solid rgba(57,222,214,.55);background:#0d1f28;display:grid;gap:14px">
+        <p class="eyebrow" style="margin:0">ВАШ ДОСТУП</p>
+        <p id="order-status-text" style="margin:0;color:#e6eef0">Проверяем подтверждение оплаты…</p>
+        <div id="order-ready" hidden style="display:grid;gap:12px">
+          <div>
+            <a id="order-bot-link" class="button button--pink" href="#" target="_blank" rel="noopener noreferrer">Активировать доступ в Telegram <span>↗</span></a>
+          </div>
+          <p style="margin:0;font-size:13px;color:#b8c3bc">
+            Одноразовый код: <code id="order-code" style="color:#6bf3dc"></code>
+            <button type="button" id="copy-link-btn" style="margin-left:10px;padding:4px 10px;background:transparent;border:1px solid rgba(57,222,214,.45);color:#6bf3dc;cursor:pointer;font-size:12px">Скопировать ссылку для подарка</button>
+          </p>
+          <p style="margin:0;font-size:12px;color:#8fa7a8">Если покупали в подарок — не нажимайте кнопку выше сами, просто скопируйте ссылку и отправьте получателю.</p>
+        </div>
+      </section>
+
+      <h2>Если покупали для себя</h2>
+      <ol class="legal-page__steps">
+        <li>Откройте полученную после оплаты ссылку вида <code>https://t.me/…</code> на телефоне или компьютере с установленным Telegram.</li>
+        <li>Нажмите кнопку <strong>«Запустить» (Start)</strong> внизу чата — бот автоматически активирует доступ для вашего аккаунта.</li>
+        <li>Если у вас только текстовый код (начинается с <code>p_</code>), откройте бота и отправьте команду <code>/activate ваш_код</code>.</li>
+        <li>Нажмите <strong>«Получить дело на сегодня»</strong> или введите <code>/today</code>. Все открытые материалы сохраняются в <code>/archive</code>.</li>
+      </ol>
+
+      <h2>Если покупали в подарок</h2>
+      <p><strong>Не открывайте ссылку активации сами</strong> — она одноразовая и привязывается к первому аккаунту, который нажал «Запустить». Просто перешлите ссылку или код получателю подарка в нужный день (или впишите код в подарочную открытку).</p>
+
+      <h2>Если ссылка не пришла или что-то пошло не так</h2>
+      <p>Напишите нам в Telegram <a href="https://t.me/Black_Claw14" target="_blank" rel="noopener noreferrer">@Black_Claw14</a> или на <a href="mailto:andyv@inbox.ru">andyv@inbox.ru</a> — укажите время оплаты и email заказа, и мы быстро поможем с активацией.</p>
+
+      <div class="legal-page__actions">
+        <a class="button button--pink" href="/">На главную <span>↗</span></a>
+        <a class="button button--outline" href="https://t.me/Black_Claw14" target="_blank" rel="noopener noreferrer">Написать в поддержку</a>
+      </div>
+    </main>
+    <script>
+      (async () => {
+        const params = new URLSearchParams(window.location.search);
+        const order = params.get('order');
+        const secret = params.get('s');
+        if (!order || !secret) return;
+
+        const box = document.getElementById('order-box');
+        const statusText = document.getElementById('order-status-text');
+        const readyBlock = document.getElementById('order-ready');
+        const botLink = document.getElementById('order-bot-link');
+        const codeEl = document.getElementById('order-code');
+        const copyBtn = document.getElementById('copy-link-btn');
+        box.hidden = false;
+
+        let attempts = 0;
+        const poll = async () => {
+          attempts += 1;
+          try {
+            const res = await fetch(`/payments/status?order=${encodeURIComponent(order)}&s=${encodeURIComponent(secret)}`);
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data?.ok) {
+              statusText.textContent = 'Не удалось найти заказ. Если оплата прошла, напишите в поддержку @Black_Claw14.';
+              return;
+            }
+            if (data.status === 'succeeded' && data.deepLink && data.code) {
+              statusText.textContent = 'Оплата подтверждена! Сохраните или сразу откройте вашу одноразовую ссылку:';
+              botLink.href = data.deepLink;
+              codeEl.textContent = data.code;
+              readyBlock.hidden = false;
+              copyBtn.onclick = async () => {
+                await navigator.clipboard.writeText(data.deepLink).catch(() => {});
+                copyBtn.textContent = 'Ссылка скопирована ✓';
+              };
+              return;
+            }
+            if (data.status === 'canceled') {
+              statusText.textContent = 'Платёж был отменён. Вы можете вернуться на главную и оформить заказ снова.';
+              return;
+            }
+            if (attempts < 15) {
+              statusText.textContent = 'Ждём подтверждения платежа от ЮKassa…';
+              setTimeout(poll, 2000);
+            } else {
+              statusText.textContent = 'Подтверждение занимает чуть больше времени. Обновите страницу через минуту или напишите в поддержку @Black_Claw14.';
+            }
+          } catch {
+            statusText.textContent = 'Ошибка соединения при проверке заказа. Обновите страницу.';
+          }
+        };
+        poll();
+      })();
+    </script>
+  </body>
+</html>
