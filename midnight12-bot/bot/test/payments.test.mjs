@@ -230,3 +230,64 @@ test("полный цикл ЮKassa: create → webhook (с перепровер
   });
   assert.equal(statusAfter.body.code, statusRes.body.code);
 });
+
+test("тариф «Для двоих» (archive, 1490 ₽) выпускает 2 уникальные ссылки активации", async (t) => {
+  const pool = createPaymentPool();
+  const originalFetch = globalThis.fetch;
+  let capturedReturnUrl = "";
+
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target === "https://api.yookassa.ru/v3/payments" && init.method === "POST") {
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.amount.value, "1490.00");
+      capturedReturnUrl = payload.confirmation.return_url;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: "yk_pay_duo_01",
+          status: "pending",
+          confirmation: { confirmation_url: "https://yoomoney.ru/checkout/duo" },
+        }),
+      };
+    }
+    if (target === "https://api.yookassa.ru/v3/payments/yk_pay_duo_01") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: "yk_pay_duo_01",
+          status: "succeeded",
+          amount: { value: "1490.00", currency: "RUB" },
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch: ${target}`);
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const req = createServerInvoker(pool);
+  const created = await req({
+    method: "POST",
+    path: "/payments/create",
+    body: { tier: "archive", email: "duo@example.com" },
+  });
+  assert.equal(created.status, 200);
+
+  const returnParams = new URL(capturedReturnUrl).searchParams;
+  const orderId = returnParams.get("order");
+  const secret = returnParams.get("s");
+
+  const statusRes = await req({
+    method: "GET",
+    path: `/payments/status?order=${orderId}&s=${secret}`,
+  });
+  assert.equal(statusRes.status, 200);
+  assert.equal(statusRes.body.status, "succeeded");
+  assert.equal(pool.passes.size, 2);
+  assert.equal(statusRes.body.passes.length, 2);
+  assert.notEqual(statusRes.body.passes[0].code, statusRes.body.passes[1].code);
+  assert.match(statusRes.body.passes[0].deepLink, /^https:\/\/t\.me\/midnight12_case_bot\?start=p_/u);
+  assert.match(statusRes.body.passes[1].deepLink, /^https:\/\/t\.me\/midnight12_case_bot\?start=p_/u);
+});

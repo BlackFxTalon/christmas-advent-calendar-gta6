@@ -362,11 +362,15 @@ export function createPostgresProgressStore({
       );
     },
 
-    async completePaymentOrder({ orderId, yookassaPaymentId, accessToken, tokenHash }) {
+    async completePaymentOrder({ orderId, yookassaPaymentId, accessToken, tokenHash, passes }) {
       const db = await getPool();
       if (typeof db.connect !== "function") {
         throw new Error("The PostgreSQL pool must support transactions.");
       }
+      const passList = Array.isArray(passes) && passes.length > 0
+        ? passes
+        : [{ token: accessToken, tokenHash }];
+      const storedPlaintext = passList.map((p) => p.token).join(",");
       const client = await db.connect();
       try {
         await client.query("BEGIN");
@@ -389,12 +393,15 @@ export function createPostgresProgressStore({
           };
         }
 
-        await client.query(
-          `INSERT INTO public.bot_access_passes (token_hash, tier, status, external_payment_id)
-           VALUES ($1, $2, 'issued', $3)
-           ON CONFLICT (external_payment_id) DO NOTHING`,
-          [tokenHash, row.tier, String(yookassaPaymentId)],
-        );
+        for (let i = 0; i < passList.length; i += 1) {
+          const extId = i === 0 ? String(yookassaPaymentId) : `${String(yookassaPaymentId)}#${i + 1}`;
+          await client.query(
+            `INSERT INTO public.bot_access_passes (token_hash, tier, status, external_payment_id)
+             VALUES ($1, $2, 'issued', $3)
+             ON CONFLICT (external_payment_id) DO NOTHING`,
+            [passList[i].tokenHash, row.tier, extId],
+          );
+        }
 
         const updated = await client.query(
           `UPDATE public.bot_payment_orders
@@ -405,7 +412,7 @@ export function createPostgresProgressStore({
                updated_at = NOW()
            WHERE order_id = $1
            RETURNING tier, access_token_plaintext`,
-          [orderId, String(yookassaPaymentId), accessToken],
+          [orderId, String(yookassaPaymentId), storedPlaintext],
         );
         await client.query("COMMIT");
         return {

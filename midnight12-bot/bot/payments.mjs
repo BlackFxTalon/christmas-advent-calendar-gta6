@@ -5,12 +5,14 @@ export const TARIFFS = {
   standard: {
     tier: "standard",
     amountRub: 990,
+    passesCount: 1,
     title: "12 дней до полуночи — тариф «Дело»",
   },
   archive: {
     tier: "archive",
     amountRub: 1490,
-    title: "12 дней до полуночи — «Дело и подарочный пакет»",
+    passesCount: 2,
+    title: "12 дней до полуночи — тариф «Для двоих» (2 доступа)",
   },
 };
 
@@ -134,12 +136,18 @@ export function createPaymentHandlers({
       if (payment.amount?.currency !== "RUB" || payment.amount?.value !== expectedAmount) {
         throw new Error("YooKassa payment amount mismatch.");
       }
-      const token = generateAccessToken();
+      const tariff = getTariff(order.tier);
+      const passesCount = tariff?.passesCount ?? 1;
+      const passes = Array.from({ length: passesCount }, () => {
+        const token = generateAccessToken();
+        return { token, tokenHash: hashAccessToken(token) };
+      });
       const completed = await progressStore.completePaymentOrder({
         orderId: order.order_id,
         yookassaPaymentId: String(payment.id),
-        accessToken: token,
-        tokenHash: hashAccessToken(token),
+        accessToken: passes.map((p) => p.token).join(","),
+        tokenHash: passes[0].tokenHash,
+        passes,
       });
       return { status: "succeeded", tier: completed.tier, accessToken: completed.accessToken };
     }
@@ -249,16 +257,25 @@ export function createPaymentHandlers({
         accessToken = synced.accessToken;
       }
 
+      const tokens = status === "succeeded" && accessToken
+        ? String(accessToken).split(",").map((t) => t.trim()).filter(Boolean)
+        : [];
+      const passes = tokens.map((token) => ({
+        code: token,
+        deepLink: buildDeepLink(botUsername, token),
+      }));
+
       return {
         statusCode: 200,
         body: {
           ok: true,
           status,
           tier: order.tier,
-          ...(status === "succeeded" && accessToken
+          ...(passes.length > 0
             ? {
-                code: accessToken,
-                deepLink: buildDeepLink(botUsername, accessToken),
+                code: passes[0].code,
+                deepLink: passes[0].deepLink,
+                passes,
               }
             : {}),
         },

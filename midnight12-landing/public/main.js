@@ -152,8 +152,8 @@ const ACTION_MAP = {
     url: SITE_CONFIG.payArchiveUrl,
     tier: 'archive',
     goal: 'click_buy_archive',
-    fallbackTitle: 'Подарочный пакет (1 490 ₽)',
-    fallbackMessage: 'Укажите email для чека и перейдите к оплате. После подтверждения вы получите одноразовую ссылку активации и сможете оформить подарок.',
+    fallbackTitle: 'Тариф «Дело для двоих» — 2 доступа (1 490 ₽)',
+    fallbackMessage: 'Укажите email для чека и перейдите к оплате. После подтверждения вы сразу получите 2 одноразовые ссылки активации в Telegram-бот — для двоих или себе + в подарок.',
   },
   'demo-bot': {
     url: SITE_CONFIG.botUrl,

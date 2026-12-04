@@ -19,7 +19,7 @@ function buildPayKeyboard(paymentUrl, includeGift = false) {
   if (paymentUrl) {
     rows.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", url: paymentUrl }]);
     if (includeGift) {
-      rows.push([{ text: "🎁 Купить в подарок — 1 490 ₽", url: paymentUrl }]);
+      rows.push([{ text: "👥 Для двоих (2 доступа) — 1 490 ₽", url: paymentUrl }]);
     }
   } else {
     rows.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", callback_data: "buy" }]);

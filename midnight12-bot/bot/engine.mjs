@@ -293,7 +293,7 @@ function paywallMessage(chatId, nextCaseId, paymentUrl) {
     "",
     "• 990 ₽ за все оставшиеся 11 дел (~82 ₽ за вечер)",
     "• Дело №02 откроется сразу после оплаты, далее — по одному делу в день",
-    "• Можно взять себе или подарить другу (подарочный пакет — 1 490 ₽)",
+    "• Тариф «Для двоих» — 1 490 ₽ (сразу 2 доступа: себе + партнёру или в подарок, выгода 490 ₽)",
     "",
     "Если у тебя уже есть подарочная ссылка или код активации — перейди по ссылке или отправь /activate <код>.",
   ];
@@ -301,7 +301,7 @@ function paywallMessage(chatId, nextCaseId, paymentUrl) {
   if (paymentUrl) {
     lines.push("", `Оформить доступ: ${paymentUrl}`);
     keyboard.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", url: paymentUrl }]);
-    keyboard.push([{ text: "🎁 Купить в подарок — 1 490 ₽", url: paymentUrl }]);
+    keyboard.push([{ text: "👥 Для двоих (2 доступа) — 1 490 ₽", url: paymentUrl }]);
   }
   keyboard.push([{ text: "🔑 У меня уже есть код доступа", callback_data: "activate_help" }]);
   return chatMessage(chatId, lines.join("\n"), { inline_keyboard: keyboard });
