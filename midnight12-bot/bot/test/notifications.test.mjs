@@ -122,18 +122,27 @@ test("/start src_reels04 сохраняет UTM-метку и chat_id, а фин
     async getProgress() { return [...rows.values()]; },
   };
 
-  await handleUpdate(
+  const startActions = await handleUpdate(
     { message: { chat: { id: 555, type: "private" }, from: { id: 555 }, text: "/start src_reels04" } },
     { progressStore: store, paymentUrl: "https://midnight12case.ru/#buy" },
   );
   assert.deepEqual(metaCalls[0], { playerId: "555", chatId: 555, utmSource: "src_reels04" });
+  assert.ok(startActions.some((a) => a.type === "message" && /ДЕЛО № 01/u.test(a.text)));
 
-  await handleUpdate(
+  const case12Actions = await handleUpdate(
     { message: { chat: { id: 555, type: "private" }, from: { id: 555 }, text: "/case 12" } },
     { previewMode: true, progressStore: store, paymentUrl: "https://midnight12case.ru/#buy" },
   );
+  const case12Text = case12Actions.find((a) => a.type === "message").text;
   const res = await handleUpdate(
-    { message: { chat: { id: 555, type: "private" }, from: { id: 555 }, text: "Марк Рэй" } },
+    {
+      message: {
+        chat: { id: 555, type: "private" },
+        from: { id: 555 },
+        text: "Марк Рэй",
+        reply_to_message: { text: case12Text, from: { id: 999, is_bot: true } },
+      },
+    },
     { progressStore: store, paymentUrl: "https://midnight12case.ru/#buy" },
   );
   assert.equal(res[1].type, "voice");

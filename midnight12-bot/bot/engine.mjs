@@ -307,7 +307,51 @@ function paywallMessage(chatId, nextCaseId, paymentUrl) {
   return chatMessage(chatId, lines.join("\n"), { inline_keyboard: keyboard });
 }
 
-async function handleActivation(chatId, chatType, playerId, rawToken, progressStore, paymentUrl = "") {
+async function resolveNextCaseState(playerId, {
+  now,
+  timeZone,
+  progressStore,
+  requireAccess = false,
+  previewMode = false,
+}) {
+  const rows = await progressStore.getProgress(playerId);
+  const completedIds = new Set(rows.filter((row) => row.status === "completed").map((row) => Number(row.case_id)));
+
+  // Demo case #01 is always open immediately on any date.
+  if (!completedIds.has(1)) {
+    return { status: "case", caseId: 1, maxCaseId: 1 };
+  }
+
+  let maxCaseId = 1;
+  if (requireAccess && !previewMode) {
+    const access = await getPlayerAccess(playerId, progressStore, now);
+    if (!access) {
+      return { status: "paywall", caseId: 2, maxCaseId: 1 };
+    }
+    // Case #02 unlocks immediately on activation day; cases #03–12 open one per day after that.
+    maxCaseId = getPersonalUnlockedCaseId(access.redeemedAt ?? now, now, timeZone, { bonusCase: true });
+  } else {
+    const earliest = rows
+      .map((row) => (row.started_at ? new Date(row.started_at) : null))
+      .filter((date) => date && !Number.isNaN(date.getTime()))
+      .sort((a, b) => a.getTime() - b.getTime())[0];
+    maxCaseId = getPersonalUnlockedCaseId(earliest ?? now, now, timeZone);
+  }
+
+  for (let id = 1; id <= maxCaseId; id += 1) {
+    if (!completedIds.has(id)) {
+      return { status: "case", caseId: id, maxCaseId };
+    }
+  }
+  return {
+    status: maxCaseId < CASES.length ? "wait_tomorrow" : "all_completed",
+    caseId: null,
+    maxCaseId,
+  };
+}
+
+async function handleActivation(chatId, chatType, playerId, rawToken, context) {
+  const { progressStore } = context;
   if (chatType !== "private") {
     return chatMessage(chatId, "Активация кода доступа работает только в личном чате с ботом.");
   }
@@ -321,23 +365,27 @@ async function handleActivation(chatId, chatType, playerId, rawToken, progressSt
 
   const result = await progressStore.redeemAccessToken(playerId, rawToken);
   if (result.status === "activated") {
-    return chatMessage(
-      chatId,
-      "Доступ к расследованию «12 дней до полуночи» активирован! Дело №02 уже ждёт тебя — нажми кнопку ниже или введи /today.",
-      {
-        inline_keyboard: [
-          [{ text: "▶ Открыть следующее дело", callback_data: "today" }],
-          [{ text: "🗂 Архив улик", callback_data: "ar:l:all:0" }],
-        ],
-      },
-    );
+    return [
+      ...chatMessage(
+        chatId,
+        "Доступ к расследованию «12 дней до полуночи» активирован! Открываю следующее дело:",
+        {
+          inline_keyboard: [
+            [{ text: "🗂 Архив улик", callback_data: "ar:l:all:0" }],
+          ],
+        },
+      ),
+      ...await issueToday(chatId, playerId, context),
+    ];
   }
   if (result.status === "already_active_by_you") {
-    return chatMessage(
-      chatId,
-      "Этот доступ уже активирован на твоём аккаунте. Можешь продолжать расследование командой /today.",
-      buildStartKeyboard(paymentUrl),
-    );
+    return [
+      ...chatMessage(
+        chatId,
+        "Этот доступ уже активирован на твоём аккаунте. Открываю текущее дело:",
+      ),
+      ...await issueToday(chatId, playerId, context),
+    ];
   }
   if (result.status === "already_used") {
     return chatMessage(
@@ -357,58 +405,26 @@ async function handleActivation(chatId, chatType, playerId, rawToken, progressSt
   );
 }
 
-async function issueToday(chatId, playerId, {
-  now,
-  timeZone,
-  progressStore,
-  requireAccess = false,
-  paymentUrl = "",
-  previewMode = false,
-}) {
-  const rows = await progressStore.getProgress(playerId);
-  const completedIds = new Set(rows.filter((row) => row.status === "completed").map((row) => Number(row.case_id)));
+async function issueToday(chatId, playerId, context) {
+  const { progressStore, paymentUrl = "" } = context;
+  const state = await resolveNextCaseState(playerId, context);
 
-  // Demo case #01 is always open immediately on any date.
-  if (!completedIds.has(1)) {
-    return issueCase(chatId, playerId, getCaseById(1), progressStore);
+  if (state.status === "paywall") {
+    return paywallMessage(chatId, state.caseId, paymentUrl);
   }
-
-  let maxCaseId = 1;
-  if (requireAccess && !previewMode) {
-    const access = await getPlayerAccess(playerId, progressStore, now);
-    if (!access) {
-      return paywallMessage(chatId, 2, paymentUrl);
-    }
-    // Case #02 unlocks immediately on activation day; cases #03–12 open one per day after that.
-    maxCaseId = getPersonalUnlockedCaseId(access.redeemedAt ?? now, now, timeZone, { bonusCase: true });
-  } else {
-    const earliest = rows
-      .map((row) => (row.started_at ? new Date(row.started_at) : null))
-      .filter((date) => date && !Number.isNaN(date.getTime()))
-      .sort((a, b) => a.getTime() - b.getTime())[0];
-    maxCaseId = getPersonalUnlockedCaseId(earliest ?? now, now, timeZone);
+  if (state.status === "wait_tomorrow") {
+    return chatMessage(
+      chatId,
+      `Все открытые дела до №${String(state.maxCaseId).padStart(2, "0")} уже решены. Следующее дело откроется завтра. Прошлые улики всегда доступны в /archive.`,
+    );
   }
-
-  let nextCaseId = null;
-  for (let id = 1; id <= maxCaseId; id += 1) {
-    if (!completedIds.has(id)) {
-      nextCaseId = id;
-      break;
-    }
-  }
-  if (nextCaseId == null) {
-    if (maxCaseId < CASES.length) {
-      return chatMessage(
-        chatId,
-        `Все открытые дела до №${String(maxCaseId).padStart(2, "0")} уже решены. Следующее дело откроется завтра. Прошлые улики всегда доступны в /archive.`,
-      );
-    }
+  if (state.status === "all_completed") {
     return chatMessage(
       chatId,
       "Все 12 дел расследования уже раскрыты. Пересмотреть улики можно в /archive, а статистику — в /progress.",
     );
   }
-  return issueCase(chatId, playerId, getCaseById(nextCaseId), progressStore);
+  return issueCase(chatId, playerId, getCaseById(state.caseId), progressStore);
 }
 
 function formatProgress(rows) {
@@ -502,7 +518,7 @@ export async function handleUpdate(update, {
       await progressStore.upsertPlayerMeta(playerId, { chatId, utmSource });
     }
     if (args.startsWith(ACCESS_TOKEN_PREFIX)) {
-      return handleActivation(chatId, message.chat.type, playerId, args, progressStore, paymentUrl);
+      return handleActivation(chatId, message.chat.type, playerId, args, context);
     }
     const welcome = [
       "Детектив «12 дней до полуночи»",
@@ -511,10 +527,14 @@ export async function handleUpdate(update, {
       "",
       "Дело №01 открыто сразу и бесплатно. Прогресс сохраняется автоматически.",
     ].join("\n");
-    return chatMessage(chatId, welcome, buildStartKeyboard(paymentUrl));
+    const welcomeActions = chatMessage(chatId, welcome, buildStartKeyboard(paymentUrl));
+    if (message.chat.type === "private" && playerId) {
+      return [...welcomeActions, ...await issueToday(chatId, playerId, context)];
+    }
+    return welcomeActions;
   }
   if (name === "activate") {
-    return handleActivation(chatId, message.chat.type, playerId, args, progressStore, paymentUrl);
+    return handleActivation(chatId, message.chat.type, playerId, args, context);
   }
   if (name === "help") return chatMessage(chatId, HELP_TEXT);
 
@@ -617,6 +637,15 @@ export async function handleUpdate(update, {
       const access = await getPlayerAccess(playerId, progressStore, now);
       if (!access) {
         actions.push(...paywallMessage(chatId, 2, paymentUrl));
+      }
+    }
+    if (!item.completionVoice) {
+      const nextState = await resolveNextCaseState(playerId, context);
+      if (nextState.status === "case" && nextState.caseId !== item.id) {
+        const nextNum = String(nextState.caseId).padStart(2, "0");
+        actions[0].replyMarkup = {
+          inline_keyboard: [[{ text: `▶ Открыть дело №${nextNum}`, callback_data: "today" }]],
+        };
       }
     }
   }

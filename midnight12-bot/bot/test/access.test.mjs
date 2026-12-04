@@ -142,9 +142,12 @@ test("дело №01 остаётся бесплатным демо, а дело
   assert.match(paywall.text, /https:\/\/example\.com\/pay/u);
   assert.match(paywall.text, /\/activate/u);
 
-  const [activated] = await handleUpdate(msg(`/start ${token}`), opts);
-  assert.match(activated.text, /активирован/u);
-  assert.equal(activated.replyMarkup.inline_keyboard[0][0].callback_data, "today");
+  const activatedActions = await handleUpdate(msg(`/start ${token}`), opts);
+  assert.match(activatedActions[0].text, /активирован/u);
+  assert.equal(activatedActions[0].replyMarkup.inline_keyboard[0][0].callback_data, "ar:l:all:0");
+  // Дело №02 открывается сразу после активации без ручного ввода /today
+  const autoCase02 = activatedActions.slice(1).find((a) => a.type === "message");
+  assert.match(autoCase02.text, /ДЕЛО № 02/u);
 
   const second = await handleUpdate(msg("/today"), opts);
   const secondMsg = second.find((a) => a.type === "message");

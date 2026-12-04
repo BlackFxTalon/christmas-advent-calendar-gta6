@@ -661,9 +661,15 @@ test("HTTP webhook: демо-дело №01 бесплатно, доступ к 
   assert.match(paywallText, /дело №02/u);
   assert.match(paywallText, /https:\/\/example\.com\/buy/u);
 
+  const beforeActivateCount = telegram.calls.length;
   const activated = await postUpdate(app, telegramUpdate(63, `/start ${token}`));
   assert.equal(activated.status, 200);
-  assert.match(JSON.parse(telegram.calls.at(-1).init.body).text, /активирован/u);
+  const activateMessages = telegram.calls
+    .slice(beforeActivateCount)
+    .filter((call) => call.method === "sendMessage")
+    .map((call) => JSON.parse(call.init.body).text);
+  assert.match(activateMessages[0], /активирован/u);
+  assert.match(activateMessages.at(-1), /ДЕЛО № 02/u);
 
   const case02 = await postUpdate(app, telegramUpdate(64, "/today"));
   assert.equal(case02.status, 200);

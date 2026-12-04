@@ -18,7 +18,8 @@ CREATE INDEX IF NOT EXISTS bot_players_notifications_idx
 
 GRANT INSERT (
   chat_id,
-  utm_source
+  utm_source,
+  updated_at
 ) ON TABLE public.bot_players TO bot_app;
 
 GRANT UPDATE (
