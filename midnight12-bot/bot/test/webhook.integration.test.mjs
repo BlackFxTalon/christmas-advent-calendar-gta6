@@ -3,17 +3,33 @@ import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { createBotServer } from "../server.mjs";
 import { createPostgresProgressStore } from "../progress-store.mjs";
+import { generateAccessToken, hashAccessToken } from "../access.mjs";
 
 // In-memory PostgreSQL stand-in: receipts, players and case progress share
 // one transactional snapshot, so ROLLBACK can be asserted end-to-end.
-function createIntegrationPool() {
+function createIntegrationPool({ missingEvidenceViewsTable = false, accessPasses = [] } = {}) {
   const state = {
     receipts: new Map(),
     players: new Set(),
     progress: new Map(),
     views: new Set(),
+    passes: new Map(
+      accessPasses.map((pass) => [
+        pass.tokenHash,
+        {
+          id: pass.id ?? 1,
+          tier: pass.tier ?? "standard",
+          status: pass.status ?? "issued",
+          redeemed_by_telegram_user_id: pass.redeemedBy ?? null,
+          expires_at: pass.expiresAt ?? null,
+        },
+      ]),
+    ),
   };
   let snapshot = null;
+  let savepointSnapshot = null;
+  let inTx = false;
+  let txAborted = false;
   let failNextProgressInsert = false;
 
   const cloneState = () => ({
@@ -21,7 +37,15 @@ function createIntegrationPool() {
     players: new Set(state.players),
     progress: new Map([...state.progress].map(([key, value]) => [key, structuredClone(value)])),
     views: new Set(state.views),
+    passes: new Map([...state.passes].map(([key, value]) => [key, structuredClone(value)])),
   });
+  const restoreState = (saved) => {
+    state.receipts = saved.receipts;
+    state.players = saved.players;
+    state.progress = saved.progress;
+    state.views = saved.views;
+    state.passes = saved.passes;
+  };
   const progressKey = (playerId, caseId) => `${playerId}:${caseId}`;
   const rowFor = (playerId, caseId) => state.progress.get(progressKey(playerId, caseId)) ?? null;
 
@@ -48,25 +72,56 @@ function createIntegrationPool() {
     const statement = String(sql).replace(/\s+/gu, " ").trim();
 
     if (statement === "BEGIN") {
+      inTx = true;
+      txAborted = false;
       snapshot = cloneState();
+      savepointSnapshot = null;
+      return { rows: [] };
+    }
+    if (statement.startsWith("SAVEPOINT ")) {
+      if (!inTx) {
+        const err = new Error("SAVEPOINT can only be used in transaction blocks");
+        err.code = "25P01";
+        throw err;
+      }
+      savepointSnapshot = cloneState();
+      return { rows: [] };
+    }
+    if (statement.startsWith("RELEASE SAVEPOINT ")) {
+      savepointSnapshot = null;
+      return { rows: [] };
+    }
+    if (statement.startsWith("ROLLBACK TO SAVEPOINT ")) {
+      if (savepointSnapshot) restoreState(savepointSnapshot);
+      txAborted = false;
       return { rows: [] };
     }
     if (statement === "COMMIT") {
+      if (txAborted) {
+        const err = new Error("current transaction is aborted");
+        err.code = "25P02";
+        throw err;
+      }
+      inTx = false;
       snapshot = null;
+      savepointSnapshot = null;
       return { rows: [] };
     }
     if (statement === "ROLLBACK") {
-      if (snapshot) {
-        state.receipts = snapshot.receipts;
-        state.players = snapshot.players;
-        state.progress = snapshot.progress;
-        state.views = snapshot.views;
-      }
+      if (snapshot) restoreState(snapshot);
+      inTx = false;
+      txAborted = false;
       snapshot = null;
+      savepointSnapshot = null;
       return { rows: [] };
     }
+    if (txAborted) {
+      const err = new Error("current transaction is aborted, commands ignored until end of transaction block");
+      err.code = "25P02";
+      throw err;
+    }
 
-    if (statement.startsWith("INSERT INTO bot_players")) {
+    if (statement.startsWith("INSERT INTO bot_players") || statement.startsWith("INSERT INTO public.bot_players")) {
       state.players.add(String(values[0]));
       return { rows: [] };
     }
@@ -115,11 +170,23 @@ function createIntegrationPool() {
     }
 
     if (statement.startsWith("INSERT INTO public.bot_evidence_views")) {
+      if (missingEvidenceViewsTable) {
+        if (inTx) txAborted = true;
+        const err = new Error('relation "public.bot_evidence_views" does not exist');
+        err.code = "42P01";
+        throw err;
+      }
       const key = `${values[0]}:${values[1]}:${values[2]}`;
       state.views.add(key);
       return { rows: [] };
     }
     if (statement.startsWith("SELECT case_id, evidence_id FROM public.bot_evidence_views")) {
+      if (missingEvidenceViewsTable) {
+        if (inTx) txAborted = true;
+        const err = new Error('relation "public.bot_evidence_views" does not exist');
+        err.code = "42P01";
+        throw err;
+      }
       const prefix = `${values[0]}:`;
       const rows = [...state.views]
         .filter((key) => key.startsWith(prefix))
@@ -128,6 +195,35 @@ function createIntegrationPool() {
           return { case_id: Number(caseId), evidence_id: evidenceId };
         });
       return { rows };
+    }
+
+    if (statement.startsWith("UPDATE public.bot_access_passes")) {
+      const [tokenHash, playerId] = values;
+      const pass = state.passes.get(String(tokenHash));
+      if (!pass || pass.status !== "issued") return { rows: [] };
+      pass.status = "active";
+      pass.redeemed_by_telegram_user_id = String(playerId);
+      pass.redeemed_at = "2026-12-03T12:00:00.000Z";
+      pass.expires_at ??= "2027-12-03T12:00:00.000Z";
+      return { rows: [{ id: pass.id, tier: pass.tier, expires_at: pass.expires_at }] };
+    }
+    if (statement.startsWith("SELECT tier, redeemed_at, expires_at FROM public.bot_access_passes")) {
+      const playerId = String(values[0]);
+      const found = [...state.passes.values()].find(
+        (pass) => pass.status === "active" && pass.redeemed_by_telegram_user_id === playerId,
+      );
+      return { rows: found ? [{ tier: found.tier, redeemed_at: found.redeemed_at, expires_at: found.expires_at }] : [] };
+    }
+    if (statement.startsWith("SELECT status, tier, redeemed_by_telegram_user_id, expires_at FROM public.bot_access_passes")) {
+      const pass = state.passes.get(String(values[0]));
+      return { rows: pass ? [{ ...pass }] : [] };
+    }
+    if (statement.startsWith("SELECT 1 FROM public.bot_access_passes")) {
+      const playerId = String(values[0]);
+      const found = [...state.passes.values()].some(
+        (pass) => pass.status === "active" && pass.redeemed_by_telegram_user_id === playerId,
+      );
+      return { rows: found ? [{ ok: 1 }] : [] };
     }
 
     if (statement.startsWith("INSERT INTO public.bot_update_receipts")) {
@@ -214,13 +310,14 @@ function createResponseRecorder() {
 // The sandbox forbids loopback TCP, so the webhook is exercised through the
 // real Node request listener with streamed mock requests. Routing, secret
 // validation, JSON parsing, transaction handling and dispatch all run.
-async function startServer(pool) {
+async function startServer(pool, overrides = {}) {
   const server = createBotServer({
     token: "test-token",
     webhookSecret: "test-secret",
     previewMode: true,
     timeZone: "UTC",
     progressStore: createPostgresProgressStore({ pool }),
+    ...overrides,
   });
   const handler = server.listeners("request")[0];
 
@@ -310,12 +407,14 @@ test("HTTP webhook: секрет, выдача дела, фото и дедуп�
   const first = await postUpdate(app, telegramUpdate(2));
   assert.equal(first.status, 200);
   assert.deepEqual(first.body, { ok: true, duplicate: false });
-  assert.deepEqual(telegram.calls.map((call) => call.method), ["sendMessage", "sendPhoto"]);
-  const messagePayload = JSON.parse(telegram.calls[0].init.body);
+  assert.deepEqual(telegram.calls.map((call) => call.method), ["sendVideo", "sendVoice", "sendPhoto", "sendMessage"]);
+  const messageCall = telegram.calls.find((call) => call.method === "sendMessage");
+  const messagePayload = JSON.parse(messageCall.init.body);
   assert.match(messagePayload.text, /ДЕЛО № 01/u);
   assert.equal(messagePayload.chat_id, 42);
   assert.equal(messagePayload.reply_markup.inline_keyboard[0][0].callback_data, "hint:1:1");
-  const photoForm = telegram.calls[1].init.body;
+  const photoCall = telegram.calls.find((call) => call.method === "sendPhoto");
+  const photoForm = photoCall.init.body;
   assert.ok(photoForm instanceof FormData);
   assert.equal(photoForm.get("caption"), "Улики к делу №01");
   assert.equal(pool.progressRow(1001, 1).status, "in_progress");
@@ -385,7 +484,8 @@ test("HTTP webhook: ответ на дело 08 через HTTP даёт стр�
 
   const issued = await postUpdate(app, telegramUpdate(30, "/case 8"));
   assert.equal(issued.status, 200);
-  const caseText = JSON.parse(telegram.calls[0].init.body).text;
+  const caseMsgCall = telegram.calls.find((call) => call.method === "sendMessage");
+  const caseText = JSON.parse(caseMsgCall.init.body).text;
   assert.match(caseText, /ДЕЛО № 08/u);
 
   const replyUpdate = (updateId, text) => ({
@@ -463,4 +563,116 @@ test("HTTP webhook: /archive → карточка дела → улика чер
   const reopenedCaseText = JSON.parse(telegram.calls.at(-1).init.body).text;
   assert.match(reopenedCaseText, /1\. ВЫГРУЗКА МУЗЫКАЛЬНОГО СЕРВЕРА\n2\. ПРИМЕЧАНИЕ ТЕХНИКА · новое/u);
   assert.doesNotMatch(reopenedCaseText, /1\. ВЫГРУЗКА МУЗЫКАЛЬНОГО СЕРВЕРА · новое/u);
+});
+
+test("HTTP webhook: архив работает через SAVEPOINT даже без миграции 005 и с возвратом из фото", async (t) => {
+  const pool = createIntegrationPool({ missingEvidenceViewsTable: true });
+  const telegram = installTelegramMock();
+  const app = await startServer(pool);
+  t.after(async () => {
+    telegram.restore();
+    await app.close();
+  });
+
+  await postUpdate(app, telegramUpdate(50, "/case 1"));
+
+  const caseView = await postUpdate(app, {
+    update_id: 51,
+    callback_query: {
+      id: "cb-51",
+      from: { id: 1001 },
+      data: "ar:c:1:all:0",
+      message: { message_id: 150, chat: { id: 42, type: "private" }, text: "АРХИВ" },
+    },
+  });
+  assert.equal(caseView.status, 200);
+  assert.equal(telegram.calls.at(-1).method, "editMessageText");
+
+  const evidence = await postUpdate(app, {
+    update_id: 52,
+    callback_query: {
+      id: "cb-52",
+      from: { id: 1001 },
+      data: "ar:e:1:a:all:0",
+      message: { message_id: 150, chat: { id: 42, type: "private" }, text: "ДЕЛО 01" },
+    },
+  });
+  assert.equal(evidence.status, 200);
+  assert.equal(telegram.calls.at(-1).method, "sendPhoto");
+
+  const backFromPhoto = await postUpdate(app, {
+    update_id: 53,
+    callback_query: {
+      id: "cb-53",
+      from: { id: 1001 },
+      data: "ar:c:1:all:0",
+      message: {
+        message_id: 152,
+        chat: { id: 42, type: "private" },
+        photo: [{ file_id: "card-1" }],
+        caption: "Дело 01 · ВЫГРУЗКА МУЗЫКАЛЬНОГО СЕРВЕРА",
+      },
+    },
+  });
+  assert.equal(backFromPhoto.status, 200);
+  assert.deepEqual(telegram.calls.slice(-2).map((call) => call.method), ["answerCallbackQuery", "sendMessage"]);
+  assert.match(JSON.parse(telegram.calls.at(-1).init.body).text, /ДЕЛО 01/u);
+});
+
+test("HTTP webhook: демо-дело №01 бесплатно, доступ к №02 открывается после /start p_<token>", async (t) => {
+  const token = generateAccessToken();
+  const pool = createIntegrationPool({
+    accessPasses: [{ id: 1, tokenHash: hashAccessToken(token), tier: "standard", status: "issued" }],
+  });
+  const telegram = installTelegramMock();
+  const app = await startServer(pool, {
+    previewMode: false,
+    requireAccess: true,
+    paymentUrl: "https://example.com/buy",
+    getNow: () => new Date("2026-12-03T12:00:00Z"),
+  });
+  t.after(async () => {
+    telegram.restore();
+    await app.close();
+  });
+
+  const demo = await postUpdate(app, telegramUpdate(60, "/today"));
+  assert.equal(demo.status, 200);
+  const case01MsgCall = telegram.calls.find((call) => call.method === "sendMessage");
+  const case01Text = JSON.parse(case01MsgCall.init.body).text;
+  assert.match(case01Text, /ДЕЛО № 01/u);
+
+  const solved = await postUpdate(app, {
+    update_id: 61,
+    message: {
+      message_id: 161,
+      chat: { id: 42, type: "private" },
+      from: { id: 1001 },
+      text: "23:30:55",
+      reply_to_message: { message_id: 160, text: case01Text, from: { id: 999, is_bot: true } },
+    },
+  });
+  assert.equal(solved.status, 200);
+  assert.equal(pool.progressRow(1001, 1).status, "completed");
+
+  const paywall = await postUpdate(app, telegramUpdate(62, "/today"));
+  assert.equal(paywall.status, 200);
+  const paywallText = JSON.parse(telegram.calls.at(-1).init.body).text;
+  assert.match(paywallText, /дело №02/u);
+  assert.match(paywallText, /https:\/\/example\.com\/buy/u);
+
+  const beforeActivateCount = telegram.calls.length;
+  const activated = await postUpdate(app, telegramUpdate(63, `/start ${token}`));
+  assert.equal(activated.status, 200);
+  const activateMessages = telegram.calls
+    .slice(beforeActivateCount)
+    .filter((call) => call.method === "sendMessage")
+    .map((call) => JSON.parse(call.init.body).text);
+  assert.match(activateMessages[0], /активирован/u);
+  assert.match(activateMessages.at(-1), /ДЕЛО № 02/u);
+
+  const case02 = await postUpdate(app, telegramUpdate(64, "/today"));
+  assert.equal(case02.status, 200);
+  const case02Message = telegram.calls.slice(-2).find((call) => call.method === "sendMessage");
+  assert.match(JSON.parse(case02Message.init.body).text, /ДЕЛО № 02/u);
 });

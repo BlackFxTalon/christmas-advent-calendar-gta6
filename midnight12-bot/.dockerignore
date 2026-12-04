@@ -1,0 +1,16 @@
+# Never copy secrets, dependencies, tests, scripts, or local exports into the image.
+bot/node_modules
+bot/.env
+bot/.env.*
+bot/*.csv
+bot/test
+bot/scripts
+bot/content
+bot/migrations
+bot/README.md
+docs
+public/evidence-preview.html
+*.log
+*.zip
+.git
+.gitignore

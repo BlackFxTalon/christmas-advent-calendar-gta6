@@ -37,7 +37,7 @@ test("материалы всех 12 дел разложены на отдель
     }
   }
   assert.deepEqual(getCaseById(8).evidence.map((ev) => ev.id), ["a"]);
-  assert.deepEqual(getCaseById(12).evidence.map((ev) => ev.id), ["a", "b", "c"]);
+  assert.deepEqual(getCaseById(12).evidence.map((ev) => ev.id), ["a", "b"]);
 });
 
 test("callback_data архива укладывается в 64 байта и разбирается обратно", () => {
@@ -81,7 +81,7 @@ test("открытие улики отправляет фото с кнопко�
   const state = stores([{ case_id: 8, status: "in_progress" }]);
   const before = await handleArchiveCallback(query("ar:c:8:all:0"), { cases: CASES, ...state });
   assert.equal(before[1].type, "editMessage");
-  assert.match(before[1].text, /ВИДЕОКАМЕРА H-3 — СЛУЖЕБНОЙ КОРИДОР B-2 · новое/u);
+  assert.match(before[1].text, /КАДР КАМЕРЫ H-3 — СЛУЖЕБНЫЙ КОРИДОР B-2 · новое/u);
   assert.doesNotMatch(before[1].text, /23:46/u, "архив не должен раскрывать ответ");
 
   const evidence = await handleArchiveCallback(query("ar:e:8:a:all:0"), { cases: CASES, ...state });
@@ -118,4 +118,46 @@ test("/archive в личном чате строит список с кнопк�
   const buttons = actions[0].replyMarkup.inline_keyboard.flat();
   assert.ok(buttons.some((button) => button.callback_data === "ar:c:1:all:0"));
   assert.ok(buttons.some((button) => button.text === "[Все]"));
+});
+
+test("кнопка возврата под фото-уликой отправляет новое сообщение вместо editMessage", async () => {
+  const state = stores([{ case_id: 8, status: "in_progress" }]);
+  const photoQuery = {
+    id: "q-photo",
+    data: "ar:c:8:all:0",
+    from: { id: 1001 },
+    message: {
+      message_id: 88,
+      chat: { id: 42, type: "private" },
+      photo: [{ file_id: "abc" }],
+      caption: "Дело 08 · ВИДЕОКАМЕРА H-3",
+    },
+  };
+  const actions = await handleArchiveCallback(photoQuery, { cases: CASES, ...state });
+  assert.equal(actions[0].type, "callbackAck");
+  assert.equal(actions[1].type, "message");
+  assert.match(actions[1].text, /ДЕЛО 08/u);
+});
+
+test("callback архива в групповом чате не раскрывает прогресс", async () => {
+  let readCalled = false;
+  const groupQuery = {
+    id: "q-group",
+    data: "ar:l:all:0",
+    from: { id: 1001 },
+    message: { message_id: 90, chat: { id: -100500, type: "supergroup" } },
+  };
+  const actions = await handleArchiveCallback(groupQuery, {
+    cases: CASES,
+    progressStore: {
+      async getProgress() {
+        readCalled = true;
+        return [];
+      },
+    },
+  });
+  assert.equal(readCalled, false);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, "callbackAck");
+  assert.match(actions[0].text, /только в личном чате/u);
 });

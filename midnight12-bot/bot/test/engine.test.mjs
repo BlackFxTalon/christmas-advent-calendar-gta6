@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleUpdate, getAvailableCaseId, isCorrectAnswer, evaluateAnswer } from "../engine.mjs";
+import {
+  handleUpdate,
+  getAvailableCaseId,
+  getMaxUnlockedCaseId,
+  getPersonalUnlockedCaseId,
+  isCorrectAnswer,
+  evaluateAnswer,
+} from "../engine.mjs";
 import { CASES } from "../cases.mjs";
 import { createPostgresProgressStore } from "../progress-store.mjs";
 
@@ -104,13 +111,18 @@ test("/start показывает команды бота и объясняет 
   assert.equal(reply.replyMarkup.inline_keyboard[1][0].callback_data, "ar:l:all:0");
 });
 
-test("/case 1 выдаётся в тестовом режиме с текстом и карточкой улики", async () => {
+test("/case 1 выдаётся в тестовом режиме с видео-брифингом, аудиоуликой, карточкой и текстом", async () => {
   const store = createMemoryProgressStore();
   const actions = await handleUpdate(message("/case 1"), { previewMode: true, progressStore: store });
-  assert.equal(actions.length, 2);
-  assert.match(actions[0].text, /ДЕЛО № 01/u);
-  assert.equal(actions[1].type, "photo");
-  assert.match(actions[1].filePath, /case-01-evidence\.png$/u);
+  assert.equal(actions.length, 4);
+  assert.equal(actions[0].type, "video");
+  assert.match(actions[0].filePath, /case-01-briefing\.mp4$/u);
+  assert.equal(actions[1].type, "voice");
+  assert.match(actions[1].filePath, /case-01-voicemail\.ogg$/u);
+  assert.equal(actions[2].type, "photo");
+  assert.match(actions[2].filePath, /case-01-evidence\.png$/u);
+  assert.equal(actions[3].type, "message");
+  assert.match(actions[3].text, /ДЕЛО № 01/u);
   assert.equal(store.snapshot("1001", 1).status, "in_progress");
 });
 
@@ -141,7 +153,8 @@ test("дело 08 требует строгий чч:мм и различает 
 
 test("ошибка формата в деле 08 не засчитывается как попытка", async () => {
   const store = createMemoryProgressStore();
-  const [caseAction] = await handleUpdate(message("/case 8"), { previewMode: true, progressStore: store });
+  const issued = await handleUpdate(message("/case 8"), { previewMode: true, progressStore: store });
+  const caseAction = issued.find((a) => a.type === "message");
   const [invalid] = await handleUpdate(
     message("2346", { reply_to_message: { text: caseAction.text } }),
     { progressStore: store },
@@ -169,15 +182,15 @@ test("дело 10 принимает дату и время и объясняе�
   assert.equal(isCorrectAnswer(10, "11:48"), true);
   assert.equal(isCorrectAnswer(10, "20 декабря в 11:48"), true);
   assert.equal(evaluateAnswer(10, "11:49").status, "trap");
-  assert.match(evaluateAnswer(10, "11:49").message, /время заявления/u);
+  assert.match(evaluateAnswer(10, "11:49").message, /время подачи заявления/u);
   assert.equal(evaluateAnswer(10, "завтра").status, "invalid");
 });
 
-test("верный ответ завершает дело и сохраняет попытку", async () => {
+test("верный ответ завершает дело (включая ответ обычным сообщением без reply) и сохраняет попытку", async () => {
   const store = createMemoryProgressStore();
-  const [caseAction] = await handleUpdate(message("/case 1"), { previewMode: true, progressStore: store });
+  await handleUpdate(message("/case 1"), { previewMode: true, progressStore: store });
   const [reply] = await handleUpdate(
-    message("23:30:55", { reply_to_message: { text: caseAction.text } }),
+    message("23:30:55"),
     { progressStore: store },
   );
   assert.match(reply.text, /Верно: запись началась в 23:30:55/u);
@@ -187,7 +200,8 @@ test("верный ответ завершает дело и сохраняет 
 
 test("ошибочный ответ сохраняет попытку и не блокирует верную", async () => {
   const store = createMemoryProgressStore();
-  const [caseAction] = await handleUpdate(message("/case 2"), { previewMode: true, progressStore: store });
+  const issued = await handleUpdate(message("/case 2"), { previewMode: true, progressStore: store });
+  const caseAction = issued.find((a) => a.type === "message");
   const wrong = await handleUpdate(
     message("23:44", { reply_to_message: { text: caseAction.text } }),
     { progressStore: store },
@@ -196,7 +210,7 @@ test("ошибочный ответ сохраняет попытку и не б
     message("23:37", { reply_to_message: { text: caseAction.text } }),
     { progressStore: store },
   );
-  assert.match(wrong[0].text, /поправку нужно вычесть/u);
+  assert.match(wrong[0].text, /терминале/u);
   assert.match(right[0].text, /Верно: заказ сделан в 23:37/u);
   assert.equal(store.snapshot("1001", 2).attempts_count, 2);
   assert.equal(store.snapshot("1001", 2).status, "completed");
@@ -222,27 +236,42 @@ test("подсказки из callback и команды учитываются,
   assert.match(progress.text, /Решено: 0 из 12/u);
   assert.match(progress.text, /Пять минут тишины — в работе; попыток: 0; подсказок: 3/u);
   assert.equal(store.snapshot("1001", 1).hints_used, 3);
-  assert.match(caseAction[0].text, /ДЕЛО № 01/u);
+  assert.match(caseAction.find((a) => a.type === "message").text, /ДЕЛО № 01/u);
 });
 
 test("все 12 дел выдаются в тестовом режиме и сохраняют прогресс", async () => {
   for (const item of CASES) {
     const store = createMemoryProgressStore();
     const actions = await handleUpdate(message(`/case ${item.id}`), { previewMode: true, progressStore: store });
-    assert.match(actions[0].text, new RegExp(`ДЕЛО № ${String(item.id).padStart(2, "0")}`, "u"));
-    assert.equal(actions[1]?.type, "photo");
-    assert.match(actions[1].filePath, new RegExp(`case-${String(item.id).padStart(2, "0")}-evidence\\.png$`, "u"));
+    const msg = actions.find((a) => a.type === "message");
+    const photo = actions.find((a) => a.type === "photo");
+    assert.match(msg.text, new RegExp(`ДЕЛО № ${String(item.id).padStart(2, "0")}`, "u"));
+    assert.equal(photo?.type, "photo");
+    assert.match(photo.filePath, new RegExp(`case-${String(item.id).padStart(2, "0")}-evidence\\.png$`, "u"));
     assert.equal(store.snapshot("1001", item.id).status, "in_progress");
   }
 });
 
-test("/today вне календаря объясняет даты 20–31 декабря", async () => {
-  const [reply] = await handleUpdate(message("/today"), {
-    now: new Date("2026-12-19T12:00:00Z"),
+test("/today сразу открывает демо-дело №01 в любую дату, даже до 20 декабря", async () => {
+  const actions = await handleUpdate(message("/today"), {
+    now: new Date("2026-12-03T12:00:00Z"),
     timeZone: "UTC",
     progressStore: createMemoryProgressStore(),
   });
-  assert.match(reply.text, /с 20 по 31 декабря/u);
+  const reply = actions.find((a) => a.type === "message");
+  const photo = actions.find((a) => a.type === "photo");
+  assert.match(reply.text, /ДЕЛО № 01/u);
+  assert.equal(photo.type, "photo");
+});
+
+test("раскрытие финала дела №12 присылает голосовое сообщение Лины", async () => {
+  const store = createMemoryProgressStore();
+  await handleUpdate(message("/case 12"), { previewMode: true, progressStore: store });
+  const res = await handleUpdate(message("Марк Рэй"), { progressStore: store });
+  assert.equal(res.length, 2);
+  assert.match(res[0].text, /Марк Рэй/u);
+  assert.equal(res[1].type, "voice");
+  assert.match(res[1].filePath, /case-12-lina-voice\.ogg$/u);
 });
 
 test("/progress не раскрывает личную сводку в групповом чате", async () => {
@@ -260,7 +289,8 @@ test("/progress не раскрывает личную сводку в груп�
 
 test("повторная выдача завершённого дела не сбрасывает его статус", async () => {
   const store = createMemoryProgressStore();
-  const [caseAction] = await handleUpdate(message("/case 1"), { previewMode: true, progressStore: store });
+  const issued = await handleUpdate(message("/case 1"), { previewMode: true, progressStore: store });
+  const caseAction = issued.find((a) => a.type === "message");
   await handleUpdate(message("23:30:55", { reply_to_message: { text: caseAction.text } }), { progressStore: store });
   await handleUpdate(message("/case 1"), { previewMode: true, progressStore: store });
   assert.equal(store.snapshot("1001", 1).status, "completed");
@@ -418,4 +448,112 @@ test("PostgreSQL adapter требует DATABASE_URL, если пул не пе�
     () => createPostgresProgressStore({ connectionString: "", pool: null }),
     /DATABASE_URL/u,
   );
+});
+
+test("ошибки формата в делах 05, 08 и 10 не спойлерят правильные ответы", () => {
+  const err05 = evaluateAnswer(5, "не знаю");
+  assert.equal(err05.status, "invalid");
+  assert.doesNotMatch(err05.message, /4\s?000/u);
+
+  const err08 = evaluateAnswer(8, "2346");
+  assert.equal(err08.status, "invalid");
+  assert.doesNotMatch(err08.message, /23:46/u);
+
+  const err10 = evaluateAnswer(10, "завтра");
+  assert.equal(err10.status, "invalid");
+  assert.doesNotMatch(err10.message, /11:48/u);
+});
+
+test("дело 05 принимает суммы в тысячах, но отклоняет просто 4", () => {
+  assert.equal(isCorrectAnswer(5, "4000"), true);
+  assert.equal(isCorrectAnswer(5, "$4 000"), true);
+  assert.equal(isCorrectAnswer(5, "4 тысячи"), true);
+  assert.equal(isCorrectAnswer(5, "4 тыс."), true);
+  assert.equal(isCorrectAnswer(5, "4к"), true);
+  assert.equal(isCorrectAnswer(5, "4"), false);
+  assert.equal(isCorrectAnswer(5, "$4"), false);
+});
+
+test("дело 12 принимает имя виновного вместе с перечислением улик и отклоняет чужих подозреваемых", () => {
+  assert.equal(isCorrectAnswer(12, "Марк Рэй"), true);
+  assert.equal(isCorrectAnswer(12, "Марк Рэй, пропуск 17 и пресс-релиз"), true);
+  assert.equal(isCorrectAnswer(12, "Это Марк Рэй — принтер и договор"), true);
+  assert.equal(isCorrectAnswer(12, "Айрис Белл"), false);
+  assert.equal(isCorrectAnswer(12, "Дэмиен Кросс, потому что он работал с Марком"), false);
+});
+
+test("нельзя обойти календарь через /hint, hint-callback или поддельный reply на закрытое дело", async () => {
+  const store = createMemoryProgressStore();
+  const [hintCmd] = await handleUpdate(message("/hint 12 3"), { progressStore: store });
+  assert.match(hintCmd.text, /ещё не открыто/u);
+  assert.equal(store.snapshot("1001", 12), null);
+
+  const hintCb = await handleUpdate({
+    callback_query: {
+      id: "cb-locked",
+      from: { id: 1001 },
+      data: "hint:12:3",
+      message: { chat: { id: 42, type: "private" }, message_id: 11 },
+    },
+  }, { progressStore: store });
+  assert.equal(hintCb.length, 1);
+  assert.match(hintCb[0].text, /ещё не открыто/u);
+  assert.equal(store.snapshot("1001", 12), null);
+
+  const [spoofedReply] = await handleUpdate(
+    message("Марк Рэй", {
+      reply_to_message: { text: "ДЕЛО № 12", from: { id: 1001, is_bot: false } },
+    }),
+    { progressStore: store },
+  );
+  assert.match(spoofedReply.text, /сообщение бота/u);
+  assert.equal(store.snapshot("1001", 12), null);
+
+  const [unissuedReply] = await handleUpdate(
+    message("Марк Рэй", {
+      reply_to_message: { text: "ДЕЛО № 12", from: { id: 999, is_bot: true } },
+    }),
+    { progressStore: store },
+  );
+  assert.match(unissuedReply.text, /ещё не открыто/u);
+  assert.equal(store.snapshot("1001", 12), null);
+});
+
+test("/today открывает дела по личному графику от старта игрока и позволяет догонять пропущенные", async () => {
+  const store = createMemoryProgressStore();
+  const day1 = new Date("2026-12-03T12:00:00Z");
+  const day3 = new Date("2026-12-05T12:00:00Z");
+  const day15 = new Date("2026-12-18T12:00:00Z");
+
+  assert.equal(getPersonalUnlockedCaseId(day1, day1, "UTC"), 1);
+  assert.equal(getPersonalUnlockedCaseId(day1, day3, "UTC"), 3);
+  assert.equal(getPersonalUnlockedCaseId(day1, day15, "UTC"), 12);
+
+  const first = await handleUpdate(message("/today"), { now: day1, timeZone: "UTC", progressStore: store });
+  const firstMsg = first.find((a) => a.type === "message");
+  assert.match(firstMsg.text, /ДЕЛО № 01/u);
+  // Pin started_at to day1 so elapsed calendar days are deterministic.
+  const firstRow = await store.markCaseIssued("1001", 1);
+  firstRow.started_at = day1.toISOString();
+  await handleUpdate(message("23:30:55", { reply_to_message: { text: firstMsg.text } }), { progressStore: store });
+
+  const waitDay1 = await handleUpdate(message("/today"), { now: day1, timeZone: "UTC", progressStore: store });
+  assert.match(waitDay1[0].text, /уже решены.*откроется завтра/u);
+
+  const second = await handleUpdate(message("/today"), { now: day3, timeZone: "UTC", progressStore: store });
+  const secondMsg = second.find((a) => a.type === "message");
+  assert.match(secondMsg.text, /ДЕЛО № 02/u);
+  await handleUpdate(message("23:37", { reply_to_message: { text: secondMsg.text } }), { progressStore: store });
+
+  const third = await handleUpdate(message("/today"), { now: day3, timeZone: "UTC", progressStore: store });
+  const thirdMsg = third.find((a) => a.type === "message");
+  assert.match(thirdMsg.text, /ДЕЛО № 03/u);
+  await handleUpdate(message("B-2", { reply_to_message: { text: thirdMsg.text } }), { progressStore: store });
+
+  const waitDay3 = await handleUpdate(message("/today"), { now: day3, timeZone: "UTC", progressStore: store });
+  assert.match(waitDay3[0].text, /уже решены.*откроется завтра/u);
+
+  const fourth = await handleUpdate(message("/today"), { now: day15, timeZone: "UTC", progressStore: store });
+  const fourthMsg = fourth.find((a) => a.type === "message");
+  assert.match(fourthMsg.text, /ДЕЛО № 04/u);
 });
