@@ -37,7 +37,7 @@ test("материалы всех 12 дел разложены на отдель
     }
   }
   assert.deepEqual(getCaseById(8).evidence.map((ev) => ev.id), ["a"]);
-  assert.deepEqual(getCaseById(12).evidence.map((ev) => ev.id), ["a", "b", "c"]);
+  assert.deepEqual(getCaseById(12).evidence.map((ev) => ev.id), ["a", "b"]);
 });
 
 test("callback_data архива укладывается в 64 байта и разбирается обратно", () => {
@@ -81,7 +81,7 @@ test("открытие улики отправляет фото с кнопко�
   const state = stores([{ case_id: 8, status: "in_progress" }]);
   const before = await handleArchiveCallback(query("ar:c:8:all:0"), { cases: CASES, ...state });
   assert.equal(before[1].type, "editMessage");
-  assert.match(before[1].text, /ВИДЕОКАМЕРА H-3 — СЛУЖЕБНОЙ КОРИДОР B-2 · новое/u);
+  assert.match(before[1].text, /КАДР КАМЕРЫ H-3 — СЛУЖЕБНЫЙ КОРИДОР B-2 · новое/u);
   assert.doesNotMatch(before[1].text, /23:46/u, "архив не должен раскрывать ответ");
 
   const evidence = await handleArchiveCallback(query("ar:e:8:a:all:0"), { cases: CASES, ...state });

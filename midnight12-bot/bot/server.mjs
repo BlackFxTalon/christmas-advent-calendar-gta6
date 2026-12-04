@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { handleUpdate } from "./engine.mjs";
 import { createPostgresProgressStore } from "./progress-store.mjs";
 import { createPaymentHandlers } from "./payments.mjs";
+import { runNotificationTick } from "./notifications.mjs";
 
 const botDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(botDir, "..");
@@ -61,6 +62,43 @@ async function sendPhoto(action, token) {
   return result;
 }
 
+async function sendVoice(action, token) {
+  const filePath = resolve(projectRoot, action.filePath);
+  const fileBytes = await readFile(filePath);
+  const form = new FormData();
+  form.append("chat_id", String(action.chatId));
+  form.append("voice", new Blob([fileBytes], { type: "audio/ogg" }), basename(filePath));
+  if (action.caption) form.append("caption", action.caption);
+  if (action.replyMarkup) form.append("reply_markup", JSON.stringify(action.replyMarkup));
+  const response = await fetch(`https://api.telegram.org/bot${token}/sendVoice`, {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(25_000),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.ok) throw new Error(`Telegram sendVoice failed (${response.status})`);
+  return result;
+}
+
+async function sendVideo(action, token) {
+  const filePath = resolve(projectRoot, action.filePath);
+  const fileBytes = await readFile(filePath);
+  const form = new FormData();
+  form.append("chat_id", String(action.chatId));
+  form.append("video", new Blob([fileBytes], { type: "video/mp4" }), basename(filePath));
+  form.append("supports_streaming", "true");
+  if (action.caption) form.append("caption", action.caption);
+  if (action.replyMarkup) form.append("reply_markup", JSON.stringify(action.replyMarkup));
+  const response = await fetch(`https://api.telegram.org/bot${token}/sendVideo`, {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(45_000),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.ok) throw new Error(`Telegram sendVideo failed (${response.status})`);
+  return result;
+}
+
 async function editMessage(action, token) {
   const response = await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
     method: "POST",
@@ -103,6 +141,10 @@ async function dispatch(actions, token) {
       await editMessage(action, token);
     } else if (action.type === "photo") {
       await sendPhoto(action, token);
+    } else if (action.type === "voice") {
+      await sendVoice(action, token);
+    } else if (action.type === "video") {
+      await sendVideo(action, token);
     } else if (action.type === "message") {
       await callTelegram("sendMessage", {
         chat_id: action.chatId,
@@ -225,13 +267,39 @@ export function createBotServer({
 const isDirectRun = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
   const progressStore = createPostgresProgressStore();
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const timeZone = process.env.BOT_TIME_ZONE || "Europe/Moscow";
+  const paymentUrl = process.env.PAYMENT_URL || "";
+  const requireAccess = process.env.BOT_REQUIRE_ACCESS === "1";
   const server = createBotServer({ progressStore });
   const port = Number(process.env.PORT || 8080);
   server.listen(port, "0.0.0.0", () => {
     console.log(`Telegram webhook adapter listening on port ${port}`);
   });
 
+  const pollIntervalMs = Number(process.env.BOT_NOTIFY_INTERVAL_MS || 10 * 60 * 1000);
+  const runTick = () => {
+    runNotificationTick({
+      progressStore,
+      sendAction: (action) => dispatch([action], token),
+      timeZone,
+      paymentUrl,
+      requireAccess,
+    })
+      .then((res) => {
+        if (res.sent > 0 || res.blocked > 0) {
+          console.log(`Notifications tick: checked=${res.checked}, sent=${res.sent}, blocked=${res.blocked}`);
+        }
+      })
+      .catch((err) => {
+        console.error(`Notifications tick failed (${err?.code ?? err?.name ?? "Error"}).`);
+      });
+  };
+  const notifyTimer = setInterval(runTick, pollIntervalMs);
+  notifyTimer.unref();
+
   const shutdown = () => {
+    clearInterval(notifyTimer);
     server.close(() => {
       progressStore.close().catch(() => { process.exitCode = 1; });
     });

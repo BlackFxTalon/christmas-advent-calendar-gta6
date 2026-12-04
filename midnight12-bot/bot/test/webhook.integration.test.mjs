@@ -121,7 +121,7 @@ function createIntegrationPool({ missingEvidenceViewsTable = false, accessPasses
       throw err;
     }
 
-    if (statement.startsWith("INSERT INTO bot_players")) {
+    if (statement.startsWith("INSERT INTO bot_players") || statement.startsWith("INSERT INTO public.bot_players")) {
       state.players.add(String(values[0]));
       return { rows: [] };
     }
@@ -407,12 +407,14 @@ test("HTTP webhook: секрет, выдача дела, фото и дедуп�
   const first = await postUpdate(app, telegramUpdate(2));
   assert.equal(first.status, 200);
   assert.deepEqual(first.body, { ok: true, duplicate: false });
-  assert.deepEqual(telegram.calls.map((call) => call.method), ["sendMessage", "sendPhoto"]);
-  const messagePayload = JSON.parse(telegram.calls[0].init.body);
+  assert.deepEqual(telegram.calls.map((call) => call.method), ["sendVideo", "sendVoice", "sendPhoto", "sendMessage"]);
+  const messageCall = telegram.calls.find((call) => call.method === "sendMessage");
+  const messagePayload = JSON.parse(messageCall.init.body);
   assert.match(messagePayload.text, /ДЕЛО № 01/u);
   assert.equal(messagePayload.chat_id, 42);
   assert.equal(messagePayload.reply_markup.inline_keyboard[0][0].callback_data, "hint:1:1");
-  const photoForm = telegram.calls[1].init.body;
+  const photoCall = telegram.calls.find((call) => call.method === "sendPhoto");
+  const photoForm = photoCall.init.body;
   assert.ok(photoForm instanceof FormData);
   assert.equal(photoForm.get("caption"), "Улики к делу №01");
   assert.equal(pool.progressRow(1001, 1).status, "in_progress");
@@ -482,7 +484,8 @@ test("HTTP webhook: ответ на дело 08 через HTTP даёт стр�
 
   const issued = await postUpdate(app, telegramUpdate(30, "/case 8"));
   assert.equal(issued.status, 200);
-  const caseText = JSON.parse(telegram.calls[0].init.body).text;
+  const caseMsgCall = telegram.calls.find((call) => call.method === "sendMessage");
+  const caseText = JSON.parse(caseMsgCall.init.body).text;
   assert.match(caseText, /ДЕЛО № 08/u);
 
   const replyUpdate = (updateId, text) => ({
@@ -635,7 +638,8 @@ test("HTTP webhook: демо-дело №01 бесплатно, доступ к 
 
   const demo = await postUpdate(app, telegramUpdate(60, "/today"));
   assert.equal(demo.status, 200);
-  const case01Text = JSON.parse(telegram.calls[0].init.body).text;
+  const case01MsgCall = telegram.calls.find((call) => call.method === "sendMessage");
+  const case01Text = JSON.parse(case01MsgCall.init.body).text;
   assert.match(case01Text, /ДЕЛО № 01/u);
 
   const solved = await postUpdate(app, {
@@ -663,6 +667,6 @@ test("HTTP webhook: демо-дело №01 бесплатно, доступ к 
 
   const case02 = await postUpdate(app, telegramUpdate(64, "/today"));
   assert.equal(case02.status, 200);
-  const case02Message = telegram.calls.slice(-2)[0];
+  const case02Message = telegram.calls.slice(-2).find((call) => call.method === "sendMessage");
   assert.match(JSON.parse(case02Message.init.body).text, /ДЕЛО № 02/u);
 });

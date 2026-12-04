@@ -128,8 +128,14 @@ test("дело №01 остаётся бесплатным демо, а дело
   };
 
   const first = await handleUpdate(msg("/today"), opts);
-  assert.match(first[0].text, /ДЕЛО № 01/u);
-  await handleUpdate(msg("23:30:55", { replyTo: first[0].text }), opts);
+  const firstMsg = first.find((a) => a.type === "message");
+  assert.match(firstMsg.text, /ДЕЛО № 01/u);
+  const solved = await handleUpdate(msg("23:30:55", { replyTo: firstMsg.text }), opts);
+  // Immediate paywall arrives right after solving Case #01!
+  assert.equal(solved.length, 2);
+  assert.match(solved[1].text, /990 ₽/u);
+  assert.match(solved[1].text, /https:\/\/example\.com\/pay/u);
+  assert.equal(solved[1].replyMarkup.inline_keyboard[0][0].url, "https://example.com/pay");
 
   const [paywall] = await handleUpdate(msg("/today"), opts);
   assert.match(paywall.text, /дело №02/u);
@@ -141,7 +147,8 @@ test("дело №01 остаётся бесплатным демо, а дело
   assert.equal(activated.replyMarkup.inline_keyboard[0][0].callback_data, "today");
 
   const second = await handleUpdate(msg("/today"), opts);
-  assert.match(second[0].text, /ДЕЛО № 02/u);
+  const secondMsg = second.find((a) => a.type === "message");
+  assert.match(secondMsg.text, /ДЕЛО № 02/u);
 });
 
 test("активация идемпотентна для владельца, блокирует чужой аккаунт, отозванный код и групповой чат", async () => {

@@ -5,31 +5,32 @@ const SITE_CONFIG = {
   payArchiveUrl: '',
   paymentsApiEnabled: true,
   supportTelegramUrl: 'https://t.me/Black_Claw14',
-  yandexMetrikaId: null, // Числовой ID счётчика Яндекс.Метрики, например 12345678
+  yandexMetrikaId: 114861342,
 };
 
-// 1. Опциональная Яндекс.Метрика (активируется, когда указан числовой yandexMetrikaId)
+// 1. Яндекс.Метрика (счётчик инициализируется в <head> HTML; здесь отправка целей)
+const GOAL_ALIASES = {
+  click_buy_archive: ['click_buy_archive', 'click_buy_gift'],
+  click_demo_bot: ['click_demo_bot', 'click_try_demo'],
+};
+
 function trackGoal(goalName) {
   if (!SITE_CONFIG.yandexMetrikaId || typeof window.ym !== 'function') return;
-  window.ym(SITE_CONFIG.yandexMetrikaId, 'reachGoal', goalName);
+  const targets = GOAL_ALIASES[goalName] ?? [goalName];
+  for (const target of targets) {
+    window.ym(SITE_CONFIG.yandexMetrikaId, 'reachGoal', target);
+  }
 }
 
-if (Number.isInteger(SITE_CONFIG.yandexMetrikaId) && SITE_CONFIG.yandexMetrikaId > 0) {
-  (function initMetrika(m, e, t, r, i) {
-    m[i] = m[i] || function queue() { (m[i].a = m[i].a || []).push(arguments); };
-    m[i].l = Number(new Date());
-    const script = e.createElement(t);
-    script.async = true;
-    script.src = r;
-    const first = e.getElementsByTagName(t)[0];
-    first?.parentNode?.insertBefore(script, first);
-  })(window, document, 'script', 'https://mc.yandex.ru/metrika/tag.js', 'ym');
-  window.ym(SITE_CONFIG.yandexMetrikaId, 'init', {
-    clickmap: true,
-    trackLinks: true,
-    accurateTrackBounce: true,
-  });
-}
+// Проброс UTM-источника с лендинга в ссылку Telegram-бота (?start=src_...)
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  const utm = params.get('utm_campaign') || params.get('utm_source') || '';
+  const clean = utm.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
+  if (clean) {
+    SITE_CONFIG.botUrl = `${SITE_CONFIG.botUrl}?start=src_${clean}`;
+  }
+})();
 
 // 2. Мобильное меню
 const menuButton = document.querySelector('.menu-toggle');

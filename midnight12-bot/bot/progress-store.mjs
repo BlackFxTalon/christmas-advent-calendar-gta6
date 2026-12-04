@@ -49,7 +49,7 @@ export function createPostgresProgressStore({
       try {
         return await db.query(sql, values);
       } catch (error) {
-        if (error?.code === "42P01") return onMissingTable();
+        if (error?.code === "42P01" || error?.code === "42703") return onMissingTable();
         throw error;
       }
     }
@@ -62,7 +62,7 @@ export function createPostgresProgressStore({
     } catch (error) {
       await db.query(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => {});
       await db.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => {});
-      if (error?.code === "42P01") return onMissingTable();
+      if (error?.code === "42P01" || error?.code === "42703") return onMissingTable();
       throw error;
     }
   }
@@ -485,6 +485,89 @@ export function createPostgresProgressStore({
         [id],
       );
       return result.rowCount > 0;
+    },
+
+    async upsertPlayerMeta(playerId, { chatId = null, utmSource = null } = {}) {
+      const id = normalizePlayerId(playerId);
+      const cleanChatId = Number.isSafeInteger(Number(chatId)) && Number(chatId) > 0 ? String(Number(chatId)) : null;
+      const cleanUtm = typeof utmSource === "string" && /^[A-Za-z0-9_-]{1,64}$/u.test(utmSource.trim())
+        ? utmSource.trim()
+        : null;
+      const db = await getPool();
+      await queryOptionalTable(
+        db,
+        `INSERT INTO public.bot_players (telegram_user_id, chat_id, utm_source, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (telegram_user_id)
+         DO UPDATE SET
+           chat_id = COALESCE(EXCLUDED.chat_id, public.bot_players.chat_id),
+           utm_source = COALESCE(public.bot_players.utm_source, EXCLUDED.utm_source),
+           notifications_blocked = FALSE,
+           updated_at = NOW()`,
+        [id, cleanChatId, cleanUtm],
+        () => ({ rows: [] }),
+      );
+    },
+
+    async listNotificationCandidates() {
+      const db = await getPool();
+      const result = await queryOptionalTable(
+        db,
+        `SELECT
+           p.telegram_user_id,
+           p.chat_id,
+           p.followup_3h_sent_at,
+           p.followup_24h_sent_at,
+           p.last_daily_ping_case_id,
+           p.notifications_blocked,
+           (SELECT cp1.completed_at FROM public.bot_case_progress cp1
+            WHERE cp1.telegram_user_id = p.telegram_user_id AND cp1.case_id = 1 AND cp1.status = 'completed'
+            LIMIT 1) AS case1_completed_at,
+           COALESCE((SELECT MAX(cp.case_id) FROM public.bot_case_progress cp
+            WHERE cp.telegram_user_id = p.telegram_user_id AND cp.status = 'completed'), 0) AS max_completed_case_id,
+           (SELECT ap.redeemed_at FROM public.bot_access_passes ap
+            WHERE ap.redeemed_by_telegram_user_id = p.telegram_user_id
+              AND ap.status = 'active'
+              AND (ap.expires_at IS NULL OR ap.expires_at > NOW())
+            ORDER BY ap.redeemed_at DESC LIMIT 1) AS redeemed_at
+         FROM public.bot_players p
+         WHERE p.chat_id IS NOT NULL AND p.notifications_blocked = FALSE`,
+        [],
+        () => ({ rows: [] }),
+      );
+      return result.rows;
+    },
+
+    async markFollowupSent(playerId, kind) {
+      const id = normalizePlayerId(playerId);
+      const col = kind === "3h" ? "followup_3h_sent_at" : kind === "24h" ? "followup_24h_sent_at" : null;
+      if (!col) throw new RangeError("Followup kind must be '3h' or '24h'.");
+      const db = await getPool();
+      await db.query(
+        `UPDATE public.bot_players SET ${col} = NOW(), updated_at = NOW() WHERE telegram_user_id = $1`,
+        [id],
+      );
+    },
+
+    async markDailyPingSent(playerId, caseId) {
+      const id = normalizePlayerId(playerId);
+      const cid = normalizeCaseId(caseId);
+      const db = await getPool();
+      await db.query(
+        `UPDATE public.bot_players
+         SET last_daily_ping_case_id = GREATEST(last_daily_ping_case_id, $2), updated_at = NOW()
+         WHERE telegram_user_id = $1`,
+        [id, cid],
+      );
+    },
+
+    async markNotificationsBlocked(playerId) {
+      const id = normalizePlayerId(playerId);
+      const db = await getPool();
+      await db.query(
+        `UPDATE public.bot_players SET notifications_blocked = TRUE, updated_at = NOW() WHERE telegram_user_id = $1`,
+        [id],
+      );
     },
 
     async close() {
