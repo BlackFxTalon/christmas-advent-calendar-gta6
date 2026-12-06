@@ -54,7 +54,22 @@ pnpm run migrate
 - `TELEGRAM_WEBHOOK_SECRET` — секрет webhook из букв, цифр, `_` и `-` (1–256 символов);
 - `DATABASE_URL` — PostgreSQL URL из Supabase или другого PostgreSQL-хоста;
 - `BOT_TIME_ZONE` — часовой пояс календаря, по умолчанию `Europe/Moscow`;
-- `BOT_PREVIEW_MODE=1` — ручная выдача `/case N` только для закрытого теста; не включать в публичном боте.
+- `BOT_PREVIEW_MODE=1` — ручная выдача `/case N` только для закрытого теста; не включать в публичном боте;
+- `BOT_REQUIRE_ACCESS=1` — включает проверку доступа для дел №02–12 (дело №01 остаётся бесплатным демо);
+- `PAYMENT_URL` — публичная ссылка на страницу оплаты, показываемая игроку без активного кода;
+- `TELEGRAM_BOT_USERNAME` — имя бота без `@` для генерации deep-link ссылок в `codes:generate`.
+
+## Выдача доступа после оплаты (Вариант A: одноразовые коды)
+
+1. Примените миграцию `migrations/006_access_passes.sql` под административной ролью (после `001–004`). Роль `bot_app` получает только `SELECT` и `UPDATE` для активации `issued → active` и не может выпускать новые коды.
+2. Сгенерируйте партию одноразовых ссылок под админским подключением (`DATABASE_URL_ADMIN` или `DATABASE_URL` с правами `INSERT`):
+
+```bash
+pnpm run codes:generate -- --count 100 --tier standard --bot <bot_username> --out access-codes.csv
+```
+
+3. Загрузите ссылки `https://t.me/<bot>?start=p_...` из `access-codes.csv` в платёжную витрину (Digiseller / Payform / Prodamus / автодоставка). Файлы `*.csv` игнорируются `.gitignore`; не коммитьте их в Git.
+4. В production включите `BOT_REQUIRE_ACCESS=1` и задайте `PAYMENT_URL`. Игрок проходит дело №01 бесплатно, а после перехода по ссылке (или команды `/activate <код>`) получает доступ к делам №02–12 на 12 месяцев.
 
 Реальные значения нельзя помещать в репозиторий или клиентский код; образец находится в `.env.example`. Сервер с включённым хранилищем без `DATABASE_URL` не запускается.
 

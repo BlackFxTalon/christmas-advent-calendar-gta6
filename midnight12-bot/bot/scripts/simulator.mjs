@@ -77,7 +77,7 @@ function renderActions(actions) {
   for (const action of actions) {
     if (action.type === "callbackAck") {
       console.log("[нажатие кнопки обработано]");
-    } else if (action.type === "message") {
+    } else if (action.type === "message" || action.type === "editMessage") {
       console.log(`\nБОТ:\n${action.text}\n`);
       if (/ДЕЛО\s*№\s*0?\d{1,2}/iu.test(action.text)) {
         lastCasePrompt = action.text;
@@ -85,6 +85,7 @@ function renderActions(actions) {
       showButtons(action.replyMarkup);
     } else if (action.type === "photo") {
       console.log(`[карточка улики: ${action.filePath}${action.caption ? ` — ${action.caption}` : ""}]`);
+      showButtons(action.replyMarkup);
     }
   }
 }

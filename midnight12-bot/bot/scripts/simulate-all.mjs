@@ -93,7 +93,8 @@ for (const item of CASES) {
     timeZone: TIME_ZONE,
     progressStore: store,
   });
-  const caseText = issued[0]?.text ?? "";
+  const caseMsg = issued.find((action) => action.type === "message");
+  const caseText = caseMsg?.text ?? "";
   check(caseText.includes(`ДЕЛО № ${String(item.id).padStart(2, "0")}`), `дело ${item.id}: заголовок не найден`);
   check(issued.some((action) => action.type === "photo"), `дело ${item.id}: нет фото-карточки`);
 
