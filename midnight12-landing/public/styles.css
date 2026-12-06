@@ -158,3 +158,99 @@ body{font-size:16px}
   .faq__list summary{font-size:14px}
   .faq__list details p{font-size:13px}
 }
+
+/* Holiday winter noir theme: snowfall, garland, animated trees & accessible motion toggle */
+.xmas-snow{position:fixed;inset:0;width:100%;height:100%;z-index:19;pointer-events:none;transition:opacity .35s ease}
+html.xmas-paused .xmas-snow{opacity:0}
+
+.topline__xmas{display:inline-block;margin-left:4px;font-size:12px;color:#062027}
+
+.xmas-garland{position:relative;z-index:26;height:46px;margin-bottom:-46px;pointer-events:none;overflow:hidden}
+.xmas-garland__svg{display:block;width:100%;height:100%}
+.xmas-bulb circle{transform-box:fill-box;transform-origin:center;transition:opacity .3s ease}
+.xmas-bulb--gold circle{fill:var(--gold);filter:drop-shadow(0 0 6px rgba(232,189,117,.85))}
+.xmas-bulb--teal circle{fill:var(--teal);filter:drop-shadow(0 0 6px rgba(57,222,214,.85))}
+.xmas-bulb--pink circle{fill:var(--pink);filter:drop-shadow(0 0 6px rgba(255,78,134,.85))}
+
+.xmas-hero-trees{position:absolute;left:43%;bottom:12px;z-index:1;display:flex;align-items:flex-end;gap:4px;pointer-events:none;opacity:.92}
+.xmas-tree{display:block;overflow:visible;filter:drop-shadow(0 12px 24px rgba(2,10,14,.55))}
+.xmas-tree--sm{width:96px;height:136px;margin-right:-18px;opacity:.86}
+.xmas-tree--lg{width:136px;height:204px}
+.xmas-tree__sway{transform-box:fill-box;transform-origin:50% 100%}
+.xmas-tree__star{transform-box:fill-box;transform-origin:center;filter:drop-shadow(0 0 8px rgba(232,189,117,.85))}
+
+.xmas-ornament{transform-box:fill-box;transform-origin:center}
+.xmas-ornament--gold{fill:var(--gold);filter:drop-shadow(0 0 5px rgba(232,189,117,.8))}
+.xmas-ornament--pink{fill:var(--pink);filter:drop-shadow(0 0 5px rgba(255,78,134,.8))}
+.xmas-ornament--teal{fill:var(--teal);filter:drop-shadow(0 0 5px rgba(57,222,214,.8))}
+.xmas-ornament--crimson{fill:#cb346b}
+.xmas-ornament--gold-dark{fill:#b58435}
+
+.xmas-gift-trees{position:absolute;right:calc(9% + 126px);bottom:20px;pointer-events:none;opacity:.88}
+.xmas-engraving-tree{display:block;width:104px;height:142px;overflow:visible}
+
+.xmas-cta-forest{position:absolute;inset:0;pointer-events:none;z-index:0}
+.xmas-cta-tree{position:absolute;bottom:-6px;width:190px;height:232px;opacity:.88;overflow:visible}
+.xmas-cta-tree--left{left:24px}
+.xmas-cta-tree--right{right:24px}
+.final-cta>*:not(.xmas-cta-forest){position:relative;z-index:1}
+
+.price-card--featured{box-shadow:inset 0 1px 0 rgba(241,234,219,.35),0 0 36px rgba(57,222,214,.08)}
+.hero__art-border{box-shadow:0 0 24px rgba(57,222,214,.14)}
+
+.xmas-motion-toggle{position:fixed;right:20px;bottom:20px;z-index:40;display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid rgba(57,222,214,.45);border-radius:999px;background:rgba(7,24,32,.88);backdrop-filter:blur(8px);color:var(--paper);font:500 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;cursor:pointer;box-shadow:0 10px 28px rgba(2,9,13,.45);transition:border-color .2s,color .2s,transform .2s}
+.xmas-motion-toggle:hover{border-color:var(--teal);color:var(--teal);transform:translateY(-2px)}
+.xmas-motion-toggle:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.xmas-motion-toggle__icon{display:inline-block;color:var(--teal);font-size:13px;line-height:1}
+
+@keyframes xmas-twinkle{
+  0%,100%{opacity:.42;transform:scale(.92)}
+  50%{opacity:1;transform:scale(1.12)}
+}
+@keyframes xmas-sway{
+  0%,100%{transform:rotate(-1.3deg)}
+  50%{transform:rotate(1.3deg)}
+}
+@keyframes xmas-star-glow{
+  0%,100%{opacity:.72;transform:scale(.94)}
+  50%{opacity:1;transform:scale(1.12)}
+}
+@keyframes xmas-spin{
+  from{transform:rotate(0deg)}
+  to{transform:rotate(360deg)}
+}
+
+@media(prefers-reduced-motion:no-preference){
+  .topline__xmas{animation:xmas-spin 16s linear infinite}
+  .xmas-bulb circle{animation:xmas-twinkle 3.4s ease-in-out var(--d,0s) infinite}
+  .xmas-tree__sway{animation:xmas-sway 7s ease-in-out infinite}
+  .xmas-tree__sway--alt{animation:xmas-sway 8.4s ease-in-out -2.6s infinite}
+  .xmas-tree__star{animation:xmas-star-glow 3.8s ease-in-out infinite}
+  .xmas-ornament{animation:xmas-twinkle 3.2s ease-in-out var(--d,0s) infinite}
+  .xmas-motion-toggle__icon{animation:xmas-spin 14s linear infinite}
+}
+
+html.xmas-paused .topline__xmas,
+html.xmas-paused .xmas-bulb circle,
+html.xmas-paused .xmas-tree__sway,
+html.xmas-paused .xmas-tree__star,
+html.xmas-paused .xmas-ornament,
+html.xmas-paused .xmas-motion-toggle__icon{animation-play-state:paused}
+
+@media(max-width:1150px){
+  .xmas-hero-trees{left:39%;opacity:.72}
+  .xmas-cta-tree{width:150px;height:184px;opacity:.65}
+  .xmas-gift-trees{right:calc(6% + 118px)}
+}
+@media(max-width:900px){
+  .xmas-hero-trees{display:none}
+  .xmas-cta-tree{width:120px;height:148px;opacity:.45}
+  .xmas-cta-tree--left{left:-12px}
+  .xmas-cta-tree--right{right:-12px}
+  .xmas-gift-trees{display:none}
+}
+@media(max-width:760px){
+  .xmas-garland{height:36px;margin-bottom:-36px}
+  .xmas-motion-toggle{right:12px;bottom:12px;padding:8px 12px;font-size:9px}
+  .xmas-cta-forest{opacity:.65}
+}
