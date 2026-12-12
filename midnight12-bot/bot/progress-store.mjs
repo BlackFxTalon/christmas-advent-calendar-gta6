@@ -272,7 +272,6 @@ export function createPostgresProgressStore({
          SET status = 'active',
              redeemed_by_telegram_user_id = $2,
              redeemed_at = NOW(),
-             expires_at = COALESCE(expires_at, NOW() + INTERVAL '12 months'),
              updated_at = NOW()
          WHERE token_hash = $1
            AND status = 'issued'

@@ -204,7 +204,6 @@ function createIntegrationPool({ missingEvidenceViewsTable = false, accessPasses
       pass.status = "active";
       pass.redeemed_by_telegram_user_id = String(playerId);
       pass.redeemed_at = "2026-12-03T12:00:00.000Z";
-      pass.expires_at ??= "2027-12-03T12:00:00.000Z";
       return { rows: [{ id: pass.id, tier: pass.tier, expires_at: pass.expires_at }] };
     }
     if (statement.startsWith("SELECT tier, redeemed_at, expires_at FROM public.bot_access_passes")) {

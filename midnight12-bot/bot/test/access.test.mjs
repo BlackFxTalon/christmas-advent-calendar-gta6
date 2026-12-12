@@ -205,7 +205,7 @@ test("PostgreSQL adapter: redeemAccessToken и hasActiveAccess использу�
       const statement = sql.replace(/\s+/gu, " ").trim();
       calls.push({ statement, values });
       if (statement.startsWith("UPDATE public.bot_access_passes")) {
-        return { rows: [{ id: 1, tier: "standard", expires_at: "2027-12-20T00:00:00.000Z" }] };
+        return { rows: [{ id: 1, tier: "standard", expires_at: null }] };
       }
       if (statement.startsWith("SELECT 1 FROM public.bot_access_passes")) {
         return { rows: [{ "?column?": 1 }] };
@@ -224,6 +224,9 @@ test("PostgreSQL adapter: redeemAccessToken и hasActiveAccess использу�
   assert.equal(redeemed.tier, "standard");
   const updateCall = calls.find((c) => c.statement.startsWith("UPDATE public.bot_access_passes"));
   assert.ok(updateCall);
+  // Offer §7.4: keep NULL for regular passes and preserve explicit test limits.
+  assert.doesNotMatch(updateCall.statement, /expires_at\s*=/iu);
+  assert.equal(redeemed.expiresAt, null);
   assert.deepEqual(updateCall.values, [expectedHash, "1001"]);
   assert.equal(calls.some((c) => c.statement.includes(token)), false, "сырой токен не должен попадать в SQL");
 
