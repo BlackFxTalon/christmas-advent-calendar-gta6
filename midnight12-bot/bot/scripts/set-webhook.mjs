@@ -1,3 +1,4 @@
+import { telegramFetch } from "../telegram-transport.mjs";
 // Registers, inspects, or deletes the Telegram Bot API webhook without exposing
 // tokens or secrets in shell history.
 //
@@ -67,7 +68,7 @@ export function parseWebhookArgs(argv) {
 }
 
 async function callTelegram(method, payload, token) {
-  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  const response = await telegramFetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),

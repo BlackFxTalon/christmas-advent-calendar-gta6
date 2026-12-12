@@ -523,6 +523,7 @@ export function createPostgresProgressStore({
         `SELECT
            p.telegram_user_id,
            p.chat_id,
+           p.marketing_opt_in,
            p.followup_3h_sent_at,
            p.followup_24h_sent_at,
            p.last_daily_ping_case_id,
@@ -574,6 +575,23 @@ export function createPostgresProgressStore({
       await db.query(
         `UPDATE public.bot_players SET notifications_blocked = TRUE, updated_at = NOW() WHERE telegram_user_id = $1`,
         [id],
+      );
+    },
+
+    async setMarketingOptIn(playerId, optIn) {
+      const id = normalizePlayerId(playerId);
+      const flag = Boolean(optIn);
+      await ensurePlayer(id);
+      const db = await getPool();
+      await queryOptionalTable(
+        db,
+        `UPDATE public.bot_players
+         SET marketing_opt_in = $2,
+             marketing_opt_in_at = CASE WHEN $2 THEN NOW() ELSE NULL END,
+             updated_at = NOW()
+         WHERE telegram_user_id = $1`,
+        [id, flag],
+        () => ({ rows: [] }),
       );
     },
 

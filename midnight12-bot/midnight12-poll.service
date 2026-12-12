@@ -1,0 +1,21 @@
+[Unit]
+Description=Midnight12 Telegram long polling
+After=network-online.target midnight12-bot.service
+Wants=network-online.target midnight12-bot.service
+
+[Service]
+User=midnight12
+WorkingDirectory=/opt/midnight12-bot/bot
+EnvironmentFile=/opt/midnight12-bot/bot/.env
+EnvironmentFile=/etc/midnight12-telegram.env
+ExecStart=/usr/bin/node telegram-poll.mjs
+Restart=always
+RestartSec=5
+TimeoutStopSec=160
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

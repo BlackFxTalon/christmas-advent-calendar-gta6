@@ -303,6 +303,7 @@ function paywallMessage(chatId, nextCaseId, paymentUrl) {
     keyboard.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", url: paymentUrl }]);
     keyboard.push([{ text: "👥 Для двоих (2 доступа) — 1 490 ₽", url: paymentUrl }]);
   }
+  keyboard.push([{ text: "🔔 Напомнить позже о Деле №02", callback_data: "optin_reminders" }]);
   keyboard.push([{ text: "🔑 У меня уже есть код доступа", callback_data: "activate_help" }]);
   return chatMessage(chatId, lines.join("\n"), { inline_keyboard: keyboard });
 }
@@ -465,6 +466,34 @@ async function handleCallback(update, options) {
       chatId,
       "Если у тебя есть подарочная ссылка — просто перейди по ней. Если код доступа (начинается с p_) — отправь команду:\n/activate p_твой_код",
     )];
+  }
+  if (query.data === "optin_reminders") {
+    if (!playerId) return [ack, ...missingPlayerMessage(chatId)];
+    await options.progressStore.setMarketingOptIn?.(playerId, true);
+    return [
+      { ...ack, text: "Напоминания включены" },
+      ...chatMessage(
+        chatId,
+        "🔔 Хорошо, я пришлю короткое напоминание о Деле №02 позже. Отключить напоминания можно в любой момент кнопкой ниже.",
+        { inline_keyboard: [[{ text: "🔕 Отключить напоминания", callback_data: "optout_reminders" }]] },
+      ),
+    ];
+  }
+  if (query.data === "optout_reminders") {
+    if (!playerId) return [ack, ...missingPlayerMessage(chatId)];
+    await options.progressStore.setMarketingOptIn?.(playerId, false);
+    return [
+      { ...ack, text: "Напоминания отключены" },
+      ...chatMessage(chatId, "🔕 Напоминания о продолжении расследования отключены. Ты всегда можешь вернуться в бот самостоятельно."),
+    ];
+  }
+  if (query.data === "optout_daily") {
+    if (!playerId) return [ack, ...missingPlayerMessage(chatId)];
+    await options.progressStore.markNotificationsBlocked?.(playerId);
+    return [
+      { ...ack, text: "Ежедневные напоминания отключены" },
+      ...chatMessage(chatId, "🔕 Ежедневные напоминания о новых делах отключены. Открывать новые дела можно в любой момент командой /today."),
+    ];
   }
   if (String(query.data ?? "").startsWith("ar:")) {
     return handleArchiveCallback(query, {

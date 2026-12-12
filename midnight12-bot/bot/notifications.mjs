@@ -24,6 +24,7 @@ function buildPayKeyboard(paymentUrl, includeGift = false) {
   } else {
     rows.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", callback_data: "buy" }]);
   }
+  rows.push([{ text: "🔕 Отключить напоминания", callback_data: "optout_reminders" }]);
   return { inline_keyboard: rows };
 }
 
@@ -48,8 +49,8 @@ export function buildDueNotifications(candidates, {
     const maxCompleted = Number(row.max_completed_case_id || 0);
     const lastPinged = Number(row.last_daily_ping_case_id || 0);
 
-    // 1. Follow-up pushes for unpaid users who completed Case #01
-    if (requireAccess && !hasAccess && Number.isFinite(case1DoneMs)) {
+    // 1. Follow-up pushes for unpaid users who completed Case #01 AND explicitly opted in
+    if (requireAccess && !hasAccess && Boolean(row.marketing_opt_in) && Number.isFinite(case1DoneMs)) {
       const elapsed = nowMs - case1DoneMs;
       if (!row.followup_3h_sent_at && elapsed >= THREE_HOURS_MS && elapsed < TWENTY_FOUR_HOURS_MS) {
         due.push({
@@ -104,7 +105,10 @@ export function buildDueNotifications(candidates, {
             chatId,
             text: `🕵️ В папке открылось Дело №${num}${title}.\n\nНовые улики уже в архиве — нажми кнопку ниже, чтобы продолжить расследование.`,
             replyMarkup: {
-              inline_keyboard: [[{ text: `▶ Открыть Дело №${num}`, callback_data: "today" }]],
+              inline_keyboard: [
+                [{ text: `▶ Открыть Дело №${num}`, callback_data: "today" }],
+                [{ text: "🔕 Отключить ежедневные напоминания", callback_data: "optout_daily" }],
+              ],
             },
           },
         });

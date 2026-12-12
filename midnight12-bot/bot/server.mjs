@@ -1,3 +1,4 @@
+import { telegramFetch, TelegramFormData } from "./telegram-transport.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { timingSafeEqual } from "node:crypto";
@@ -31,7 +32,7 @@ async function readJsonBody(request) {
 }
 
 async function callTelegram(method, payload, token) {
-  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  const response = await telegramFetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -47,12 +48,12 @@ async function callTelegram(method, payload, token) {
 async function sendPhoto(action, token) {
   const filePath = resolve(projectRoot, action.filePath);
   const fileBytes = await readFile(filePath);
-  const form = new FormData();
+  const form = new TelegramFormData();
   form.append("chat_id", String(action.chatId));
   form.append("photo", new Blob([fileBytes], { type: "image/png" }), basename(filePath));
   if (action.caption) form.append("caption", action.caption);
   if (action.replyMarkup) form.append("reply_markup", JSON.stringify(action.replyMarkup));
-  const response = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+  const response = await telegramFetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
     method: "POST",
     body: form,
     signal: AbortSignal.timeout(20_000),
@@ -65,12 +66,12 @@ async function sendPhoto(action, token) {
 async function sendVoice(action, token) {
   const filePath = resolve(projectRoot, action.filePath);
   const fileBytes = await readFile(filePath);
-  const form = new FormData();
+  const form = new TelegramFormData();
   form.append("chat_id", String(action.chatId));
   form.append("voice", new Blob([fileBytes], { type: "audio/ogg" }), basename(filePath));
   if (action.caption) form.append("caption", action.caption);
   if (action.replyMarkup) form.append("reply_markup", JSON.stringify(action.replyMarkup));
-  const response = await fetch(`https://api.telegram.org/bot${token}/sendVoice`, {
+  const response = await telegramFetch(`https://api.telegram.org/bot${token}/sendVoice`, {
     method: "POST",
     body: form,
     signal: AbortSignal.timeout(25_000),
@@ -83,13 +84,13 @@ async function sendVoice(action, token) {
 async function sendVideo(action, token) {
   const filePath = resolve(projectRoot, action.filePath);
   const fileBytes = await readFile(filePath);
-  const form = new FormData();
+  const form = new TelegramFormData();
   form.append("chat_id", String(action.chatId));
   form.append("video", new Blob([fileBytes], { type: "video/mp4" }), basename(filePath));
   form.append("supports_streaming", "true");
   if (action.caption) form.append("caption", action.caption);
   if (action.replyMarkup) form.append("reply_markup", JSON.stringify(action.replyMarkup));
-  const response = await fetch(`https://api.telegram.org/bot${token}/sendVideo`, {
+  const response = await telegramFetch(`https://api.telegram.org/bot${token}/sendVideo`, {
     method: "POST",
     body: form,
     signal: AbortSignal.timeout(45_000),
@@ -100,7 +101,7 @@ async function sendVideo(action, token) {
 }
 
 async function editMessage(action, token) {
-  const response = await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+  const response = await telegramFetch(`https://api.telegram.org/bot${token}/editMessageText`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({

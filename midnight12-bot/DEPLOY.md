@@ -1,5 +1,7 @@
 # Деплой Telegram-бота «12 дней до полуночи»
 
+> На FirstVDS включён [long polling через systemd](bot/README.md#получение-команд-на-firstvds). Команды регистрации Telegram webhook ниже предназначены для отдельного развёртывания в режиме webhook. Регистрация webhook остановит получение команд через getUpdates.
+
 Контекст сборки Docker — папка `midnight12-bot/`, так как сервер (`bot/server.mjs`) читает карточки улик из `public/evidence/*.png`.
 
 ---

@@ -69,10 +69,14 @@ function openNotice({ title, message, ctaText = 'Написать в Telegram', 
     checkoutForm.style.cssText = 'display:grid;gap:10px;margin:16px 0 12px;';
     checkoutForm.innerHTML = `
       <label style="font:500 11px var(--mono);letter-spacing:.08em;color:#8fa7a8;text-transform:uppercase">
-        Email для чека 54-ФЗ и резервной связи
+        Email для электронного чека и связи
       </label>
       <input type="email" name="email" required placeholder="you@example.com"
         style="padding:12px 14px;background:#071820;border:1px solid rgba(57,222,214,.45);color:#f4f2ec;font:400 14px var(--body,sans-serif);outline:none" />
+      <label class="checkout-consent">
+        <input type="checkbox" name="offerConsent" required />
+        <span>Я ознакомлен(а) и принимаю условия <a href="/offer.html" target="_blank" rel="noopener noreferrer">Публичной оферты</a> (<a href="/docs/offer.pdf" target="_blank" rel="noopener noreferrer">PDF</a>), а также ознакомлен(а) с <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Политикой обработки персональных данных</a> (<a href="/docs/privacy.pdf" target="_blank" rel="noopener noreferrer">PDF</a>).</span>
+      </label>
       <button type="submit" class="button button--pink button--full">Перейти к оплате в ЮKassa <span>↗</span></button>
       <p data-checkout-status style="margin:0;font-size:12px;color:#ff8fa3" hidden></p>
     `;
@@ -82,6 +86,11 @@ function openNotice({ title, message, ctaText = 'Написать в Telegram', 
       e.preventDefault();
       const email = checkoutForm.email.value.trim();
       if (!email) return;
+      if (!checkoutForm.offerConsent?.checked) {
+        statusEl.textContent = 'Чтобы продолжить оплату, подтвердите согласие с условиями Публичной оферты.';
+        statusEl.hidden = false;
+        return;
+      }
       submitBtn.disabled = true;
       submitBtn.textContent = 'Создаём платёж…';
       statusEl.hidden = true;

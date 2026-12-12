@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": ">=20.6"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "start": "node server.mjs",
@@ -20,6 +20,8 @@
     "cards": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-evidence-cards.ps1"
   },
   "dependencies": {
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "socks": "2.8.11",
+    "undici": "8.14.1"
   }
 }
