@@ -1,3 +1,5 @@
+import { handleBox } from "./case00.mjs";
+import { pricesLink, report } from "./stats.mjs";
 import { CASES, getCaseById } from "./cases.mjs";
 import { handleArchiveCommand, handleArchiveCallback } from "./archive.mjs";
 import { ACCESS_TOKEN_PREFIX } from "./access.mjs";
@@ -6,18 +8,7 @@ const LAUNCH_YEAR = 2026;
 const FIRST_DAY = 20;
 const LAST_DAY = 31;
 
-function buildStartKeyboard(paymentUrl = "") {
-  const payButton = paymentUrl
-    ? { text: "🔓 Полный доступ — 990 ₽", url: paymentUrl }
-    : { text: "🔓 Полный доступ — 990 ₽", callback_data: "buy" };
-  return {
-    inline_keyboard: [
-      [{ text: "▶ Открыть Дело №01 (бесплатно)", callback_data: "today" }],
-      [{ text: "🗂 Архив улик", callback_data: "ar:l:all:0" }],
-      [payButton, { text: "❓ Как играть", callback_data: "help" }],
-    ],
-  };
-}
+const START_KEYBOARD = { inline_keyboard: [[{ text: "❓ Как играть", callback_data: "help" }]] };
 
 const HELP_TEXT = [
   "Команды:",
@@ -222,7 +213,9 @@ function caseMessage(item) {
     "",
     item.materials,
     "",
-    "Напиши ответ прямо в чат (или ответом на это сообщение).",
+    item.id === 1
+      ? "Во сколько началась запись? Пришли время в чат в формате чч:мм:сс."
+      : "Напиши ответ прямо в чат (или ответом на это сообщение).",
   ].join("\n");
 }
 
@@ -257,7 +250,7 @@ async function issueCase(chatId, playerId, item, progressStore) {
     type: "message",
     chatId,
     text: caseMessage(item),
-    replyMarkup: { inline_keyboard: [[{ text: "Подсказка 1 из 3", callback_data: `hint:${item.id}:1` }]] },
+    replyMarkup: { inline_keyboard: [[{ text: item.id === 1 ? "💡 Нужна подсказка?" : "Подсказка 1 из 3", callback_data: `hint:${item.id}:1` }]] },
   });
   return actions;
 }
@@ -289,21 +282,20 @@ async function getPlayerAccess(playerId, progressStore, now) {
 function paywallMessage(chatId, nextCaseId, paymentUrl) {
   const num = String(nextCaseId).padStart(2, "0");
   const lines = [
-    `🔒 Бесплатное демо (дело №01) пройдено. Чтобы открыть дело №${num} и дойти до финала расследования, нужен полный доступ:`,
+    "Куда исчезла Лина? Впереди ещё 11 дел, записи камер и показания свидетелей.",
     "",
-    "• 990 ₽ за все оставшиеся 11 дел (~82 ₽ за вечер)",
-    "• Дело №02 откроется сразу после оплаты, далее — по одному делу в день",
-    "• Тариф «Для двоих» — 1 490 ₽ (сразу 2 доступа: себе + партнёру или в подарок, выгода 490 ₽)",
+    "🔓 990 ₽ за продолжение · 90 ₽ за дело",
+    "👥 1 490 ₽ за два отдельных доступа. Сверяйте версии или подарите второй доступ. Экономия 490 ₽.",
     "",
-    "Если у тебя уже есть подарочная ссылка или код активации — перейди по ссылке или отправь /activate <код>.",
+    `После активации дело №${num} откроется сразу. Дальше — по одному делу в день. Оплата разовая.`,
   ];
   const keyboard = [];
   if (paymentUrl) {
-    lines.push("", `Оформить доступ: ${paymentUrl}`);
-    keyboard.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", url: paymentUrl }]);
-    keyboard.push([{ text: "👥 Для двоих (2 доступа) — 1 490 ₽", url: paymentUrl }]);
+    keyboard.push([{ text: "🔓 Продолжить — 990 ₽", url: paymentUrl }]);
+    keyboard.push([{ text: "👥 Для двоих — 1 490 ₽", url: paymentUrl }]);
+    keyboard.push([{ text: "🎁 Как подарить игру", callback_data: "gift_help" }]);
   }
-  keyboard.push([{ text: "🔔 Напомнить позже о Деле №02", callback_data: "optin_reminders" }]);
+  keyboard.push([{ text: "🔔 До двух напоминаний о деле №02", callback_data: "optin_reminders" }]);
   keyboard.push([{ text: "🔑 У меня уже есть код доступа", callback_data: "activate_help" }]);
   return chatMessage(chatId, lines.join("\n"), { inline_keyboard: keyboard });
 }
@@ -461,6 +453,12 @@ async function handleCallback(update, options) {
   if (query.data === "buy") {
     return [ack, ...paywallMessage(chatId, 2, options.paymentUrl)];
   }
+  if (query.data === "gift_help") {
+    return [ack, ...chatMessage(chatId,
+      "Для подарка выбери один доступ за 990 ₽. Если тоже хочешь играть, выбери два за 1 490 ₽. После оплаты перешли получателю его одноразовую ссылку. Не активируй её на своём аккаунте.",
+      options.paymentUrl ? { inline_keyboard: [[{ text: "Выбрать тариф", url: options.paymentUrl }]] } : undefined,
+    )];
+  }
   if (query.data === "activate_help") {
     return [ack, ...chatMessage(
       chatId,
@@ -474,7 +472,7 @@ async function handleCallback(update, options) {
       { ...ack, text: "Напоминания включены" },
       ...chatMessage(
         chatId,
-        "🔔 Хорошо, я пришлю короткое напоминание о Деле №02 позже. Отключить напоминания можно в любой момент кнопкой ниже.",
+        "🔔 Могу прислать до двух напоминаний о продолжении — через 3 и 24 часа после разгадки. Отменить их можно в любой момент.",
         { inline_keyboard: [[{ text: "🔕 Отключить напоминания", callback_data: "optout_reminders" }]] },
       ),
     ];
@@ -525,9 +523,63 @@ export async function handleUpdate(update, {
   previewMode = false,
   requireAccess = false,
   paymentUrl = "",
+  boxContinue = process.env.BOT_CASE00_CONTINUE === "1",
   progressStore,
 } = {}) {
   if (!progressStore) throw new Error("A progressStore is required.");
+  const input = update?.message ?? update?.callback_query?.message;
+  const sender = getPlayerId(update);
+  const privateSender = sender && input?.chat?.type === "private" && String(input.chat.id) === sender;
+  const commandText = update?.message?.text?.trim() ?? "";
+  if (/^\/(stats|myid)(?:@\w+)?(?:\s|$)/i.test(commandText)) {
+    if (!privateSender) return [];
+    if (/^\/myid(?:@\w+)?$/i.test(commandText)) return chatMessage(input.chat.id, "Твой Telegram ID · " + sender);
+    if (!/^[1-9]\d+$/.test(sender) || sender !== process.env.BOT_STATS_ADMIN_ID) return [];
+    const match = commandText.match(/^\/stats(?:@\w+)?(?:\s+([1-9]\d{0,7}))?$/i);
+    if (!match) return chatMessage(input.chat.id, "Используй /stats или /stats 2");
+    const rows = await progressStore.salesStats?.();
+    if (!rows) return chatMessage(input.chat.id, "Аналитика отключена.");
+    const page = Number(match[1] || 1);
+    const prologue = page === 1 ? await progressStore.box?.stats?.() : [];
+    return chatMessage(input.chat.id, report(rows, page, prologue));
+  }
+  const box = progressStore.box;
+  if (update.callback_query?.data === "box:continue") {
+    const ack = { type: "callbackAck", callbackQueryId: update.callback_query.id };
+    if (!boxContinue || !privateSender || !box) return [ack];
+    const source = await box.continueOnce(sender);
+    if (!source) return [{ ...ack, text: "Эта кнопка уже неактивна." }];
+    await progressStore.upsertPlayerMeta?.(sender, { chatId: input.chat.id, utmSource: source });
+    const url = paymentUrl && progressStore.salesRef
+      ? pricesLink(paymentUrl, await progressStore.salesRef(sender)) : paymentUrl;
+    return [ack, ...await issueToday(input.chat.id, sender, {
+      now, timeZone, previewMode, requireAccess, paymentUrl: url, progressStore,
+    })];
+  }
+  const boxActions = await handleBox(update, sender, privateSender, box);
+  if (boxActions) {
+    const letter = boxActions.find(action => action.type === "photo");
+    if (boxContinue && letter) {
+      const state = await resolveNextCaseState(sender, { now, timeZone, previewMode, requireAccess, progressStore });
+      const first = state.status === "case" && state.caseId === 1;
+      const text = first
+        ? "Верде-Бэй. 23:36. Лина исчезла. На автоответчике осталась запись. Слышен саксофон, потом тишина.\n\nЧто в этой записи не сходится с показаниями менеджера? Первое дело бесплатно."
+        : state.status === "paywall"
+          ? "Первое дело уже раскрыто. Для продолжения понадобится полный доступ."
+          : "Твои материалы сохранены. Вернуться к расследованию?";
+      const button = first ? "🎧 Открыть запись · дело №01"
+        : state.status === "paywall" ? "Посмотреть тарифы" : "Продолжить расследование";
+      const keys = letter.replyMarkup.inline_keyboard;
+      delete letter.replyMarkup;
+      boxActions.push(...chatMessage(input.chat.id, text, {
+        inline_keyboard: [[{ text: button, callback_data: "box:continue" }], ...keys],
+      }));
+    }
+    return boxActions;
+  }
+  if (privateSender && paymentUrl && progressStore.salesRef) {
+    paymentUrl = pricesLink(paymentUrl, await progressStore.salesRef(sender));
+  }
   const context = { now, timeZone, previewMode, requireAccess, paymentUrl, progressStore };
   if (update?.callback_query) return handleCallback(update, context);
 
@@ -550,13 +602,15 @@ export async function handleUpdate(update, {
       return handleActivation(chatId, message.chat.type, playerId, args, context);
     }
     const welcome = [
-      "Детектив «12 дней до полуночи»",
+      "🗂 12 дней до полуночи",
       "",
-      "В 23:36 в Верде-Бей пропала певица Лина Вэйл. Полиция закрыла дело — но анонимный информатор передал тебе папку с 12 уликами. По одной на каждый вечер.",
+      "Верде-Бэй. 23:36. Запись на автоответчике певицы Лины Вэйл обрывается. Сама Лина исчезает.",
       "",
-      "Дело №01 открыто сразу и бесплатно. Прогресс сохраняется автоматически.",
+      "Полиция закрыла дело. Анонимный информатор передал тебе материалы. Изучай улики, проверяй показания и отправляй ответы прямо в чат.",
+      "",
+      "Первое дело бесплатно. Прогресс сохраняется автоматически.",
     ].join("\n");
-    const welcomeActions = chatMessage(chatId, welcome, buildStartKeyboard(paymentUrl));
+    const welcomeActions = chatMessage(chatId, welcome, START_KEYBOARD);
     if (message.chat.type === "private" && playerId) {
       return [...welcomeActions, ...await issueToday(chatId, playerId, context)];
     }
@@ -645,6 +699,9 @@ export async function handleUpdate(update, {
 
   const actions = chatMessage(chatId, result.message);
   if (result.correct) {
+    if (item.id === 1) {
+      actions[0].text = `✅ Дело №01 раскрыто\n▰▱▱▱▱▱▱▱▱▱▱▱  1 из 12\n\n${result.message}`;
+    }
     if (item.completionVoice) {
       const shareText = encodeURIComponent("Я раскрыл дело Верде-Бей в интерактивном детективе «12 дней до полуночи»! Попробуй Дело №01 бесплатно:");
       const shareUrl = `https://t.me/share/url?url=${encodeURIComponent("https://t.me/midnight12_case_bot?start=src_share")}&text=${shareText}`;
@@ -665,7 +722,16 @@ export async function handleUpdate(update, {
     if (item.id === 1 && requireAccess && !previewMode) {
       const access = await getPlayerAccess(playerId, progressStore, now);
       if (!access) {
-        actions.push(...paywallMessage(chatId, 2, paymentUrl));
+        actions.push({
+          type: "photo",
+          chatId,
+          filePath: "public/evidence/receipt-teaser.png",
+          caption: [
+            "🧾 Дело №02 · Часы спешат",
+            "В чеке из «Сан-Сола» два напитка. Декаф с мёдом всегда заказывала Лина. Для кого второй кофе?",
+            "Бармен помнит только силуэт в тёмном пальто. Чтобы проверить его слова, придётся восстановить время заказа. Часы на кассе сбиты.",
+          ].join("\n\n"),
+        }, ...paywallMessage(chatId, 2, paymentUrl));
       }
     }
     if (!item.completionVoice) {

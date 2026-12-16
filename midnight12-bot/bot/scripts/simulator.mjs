@@ -1,8 +1,9 @@
 import { createInterface } from "node:readline";
+import { memoryBox } from "../case00-store.mjs";
 import { handleUpdate } from "../engine.mjs";
 
 const PLAYER_ID = 1001;
-const CHAT_ID = 42;
+const CHAT_ID = PLAYER_ID;
 const TIME_ZONE = "Europe/Moscow";
 
 function createMemoryProgressStore() {
@@ -27,6 +28,7 @@ function createMemoryProgressStore() {
   }
 
   return {
+    box: memoryBox(),
     async markCaseIssued(playerId, caseId) {
       return rowFor(playerId, caseId);
     },
@@ -61,7 +63,7 @@ let buttons = [];
 let callbackNumber = 0;
 
 console.log("Локальный симулятор «12 дней до полуночи» — данные живут только в памяти процесса.");
-console.log("Примеры: /start, /case 1, /hint 1 1, /progress или ответ на выданное дело.");
+console.log("Примеры: /start src_ig_box00, /start, /case 1, /hint 1 1, /progress или ответ на выданное дело.");
 console.log("Служебные команды: :button [номер], :buttons, :date ISO, :reset, :quit.");
 console.log("Изображения улик не отправляются: симулятор только покажет путь к файлу.");
 
@@ -79,9 +81,14 @@ function renderActions(actions) {
       console.log("[нажатие кнопки обработано]");
     } else if (action.type === "message" || action.type === "editMessage") {
       console.log(`\nБОТ:\n${action.text}\n`);
-      if (/ДЕЛО\s*№\s*0?\d{1,2}/iu.test(action.text)) {
+      if (/Дело №00/iu.test(action.text)) lastCasePrompt = null;
+      else if (/ДЕЛО\s*№\s*0?\d{1,2}/iu.test(action.text)) {
         lastCasePrompt = action.text;
       }
+      showButtons(action.replyMarkup);
+    } else if (action.type === "video") {
+      lastCasePrompt = null;
+      console.log(`[видео: ${action.filePath}]\n${action.caption ?? ""}`);
       showButtons(action.replyMarkup);
     } else if (action.type === "photo") {
       console.log(`[карточка улики: ${action.filePath}${action.caption ? ` — ${action.caption}` : ""}]`);
@@ -102,6 +109,7 @@ async function handleMessage(text) {
   const actions = await handleUpdate(update, {
     now,
     timeZone: TIME_ZONE,
+    boxContinue: true,
     previewMode: true,
     progressStore,
   });
@@ -127,7 +135,7 @@ async function handleButton(indexText) {
       message: { chat: { id: CHAT_ID, type: "private" }, message_id: callbackNumber },
     },
   };
-  renderActions(await handleUpdate(update, { now, timeZone: TIME_ZONE, previewMode: true, progressStore }));
+  renderActions(await handleUpdate(update, { now, timeZone: TIME_ZONE, previewMode: true, boxContinue: true, progressStore }));
 }
 
 async function handleInput(rawLine) {

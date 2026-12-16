@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src data:; img-src data:">
+<title>Дело №00 · 12 дней до полуночи</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#08121b;color:#f5f7fb;font:15px/1.36 system-ui,sans-serif}
+main{width:min(100%,476px);margin:auto;height:100vh;height:100dvh;display:flex;flex-direction:column;background:radial-gradient(#253645 1px,transparent 1px) 0 0/19px 19px,#101d29}
+header,form{display:flex;align-items:center;background:#1f3040;padding:12px 15px;gap:12px}
+header{border-bottom:1px solid #354352}header span{font:30px Georgia;background:#0b2327;color:#ffd691;width:42px;border-radius:50%;text-align:center;line-height:42px}
+small{display:block;color:#9eb4c9;font-size:12px}button,input{font:inherit;border:0;border-radius:10px;color:inherit}
+button{background:#324a60;cursor:pointer;font-size:14px;padding:10px 12px;font-weight:600}
+button:hover{background:#42647f}#clear{margin-left:auto;background:transparent;color:#9ed6ff;padding:7px}
+section{overflow:auto;flex:1;padding:10px 14px;scrollbar-width:thin}
+article{margin:0 6% 14px 0}
+p{padding:10px 14px 13px;background:#23384b;border-radius:15px 15px 15px 4px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+article button{width:100%;margin-top:4px}video,img{width:100%;max-height:min(37dvh,350px);display:block;object-fit:contain;background:#071117;border-radius:15px 15px 0 0}
+video+p,img+p{border-top-left-radius:0;border-top-right-radius:0}
+.mine{margin:0 0 10px auto;width:fit-content;background:#2c607f;border-radius:16px 16px 3px 16px}
+input{flex:1;min-width:0;background:#142534;font-size:16px;padding:12px}
+form button{background:#28698e}form{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+@media(max-height:740px){body{font-size:14px}p{padding:8px 11px}video,img{max-height:30dvh}header,form{padding:7px 10px}article button{padding:7px}}
+</style>
+<main>
+<header><span>☾</span><div><b>12 дней до полуночи</b><small>Дело №00 · локальный чат</small></div><button id="clear">Сначала</button></header>
+<section aria-live="polite"></section>
+<form><input aria-label="Код" inputmode="numeric" placeholder="Введи три цифры" autocomplete="off" maxlength="24" required><button>Отправить</button></form>
+</main>
+<script>
+(async function(){
+/* MODULE */
+const list=document.querySelector('section'),field=document.querySelector('input'),form=document.querySelector('form');
+const chat={id:1,type:'private'},from={id:1};
+let store;
+function add(parent,tag,content){
+ const element=document.createElement(tag);
+ if(content)element.textContent=content;
+ parent.append(element);return element;
+}
+async function run(text,data){
+ const cb=data?{callback_query:{id:"local",data,from,message:{chat}}}:{message:{chat,from,text}};
+ const actions=await handleBox(cb,"1",true,store);
+ if(!actions)return;
+ if(!data && text[0]!=='/')add(list,'p',text).className='mine';
+ for(const item of actions){
+  if(item.type==='callbackAck')continue;
+  const container=add(list,'article');
+  if(item.filePath){
+   const el=add(container,item.type==='video'?'video':'img');
+   if(item.type==='video'){
+    el.controls=true;el.playsInline=true;el.preload="auto";
+    el.onplay=()=>list.querySelectorAll('video').forEach(v=>{if(v!==el)v.pause()});
+   }else{el.alt='Сообщение Лины на фоне ночного города';el.width=1080;el.height=1920;el.style.height='min(37dvh,350px)'}
+   el.src=media[item.filePath];
+   if(data==='box:listen')el.play().catch(()=>{});
+  }
+  add(container,'p',item.caption||item.text);
+  for(const key of item.replyMarkup?.inline_keyboard.flat()||[]){
+   const btn=add(container,'button',key.text);
+   btn.onclick=()=>run('',key.callback_data);
+  }
+  if(list.children.length>1)list.scrollTop=list.scrollHeight;
+ }
+}
+function begin(){store=memoryBox();list.replaceChildren();field.value='';run('/start src_ig_box00')}
+document.querySelector('#clear').onclick=begin;
+form.onsubmit=e=>{e.preventDefault();const s=field.value.trim();if(!s)return;field.value='';field.blur();run(s)};
+begin();
+})();
+</script>
+</html>

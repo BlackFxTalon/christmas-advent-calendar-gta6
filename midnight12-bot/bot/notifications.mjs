@@ -1,3 +1,4 @@
+import { pricesLink } from "./stats.mjs";
 import { getCaseById } from "./cases.mjs";
 import { getPersonalUnlockedCaseId } from "./engine.mjs";
 
@@ -17,12 +18,12 @@ function getLocalHour(date, timeZone) {
 function buildPayKeyboard(paymentUrl, includeGift = false) {
   const rows = [];
   if (paymentUrl) {
-    rows.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", url: paymentUrl }]);
+    rows.push([{ text: "🔓 Продолжить расследование — 990 ₽", url: paymentUrl }]);
     if (includeGift) {
       rows.push([{ text: "👥 Для двоих (2 доступа) — 1 490 ₽", url: paymentUrl }]);
     }
   } else {
-    rows.push([{ text: "🔓 Открыть все 12 дней — 990 ₽", callback_data: "buy" }]);
+    rows.push([{ text: "🔓 Продолжить расследование — 990 ₽", callback_data: "buy" }]);
   }
   rows.push([{ text: "🔕 Отключить напоминания", callback_data: "optout_reminders" }]);
   return { inline_keyboard: rows };
@@ -60,11 +61,11 @@ export function buildDueNotifications(candidates, {
             type: "message",
             chatId,
             text: [
-              "🕵️ В архив поступила новая улика — чек из бара «Сан-Сол» со сбитым временем.",
+              "🧾 В чеке два кофе. Декаф с мёдом — любимый напиток Лины. Кто заказал двойной эспрессо?",
               "",
-              "Алиби Марка уже дало трещину, а Дело №02 откроется сразу после активации доступа (990 ₽ за все 11 оставшихся вечеров).",
+              "Дело №02 «Часы спешат» откроется сразу после активации. Все 11 оставшихся дел — 990 ₽.",
             ].join("\n"),
-            replyMarkup: buildPayKeyboard(paymentUrl, false),
+            replyMarkup: buildPayKeyboard(pricesLink(paymentUrl, row.funnel_ref), false),
           },
         });
         continue;
@@ -77,11 +78,11 @@ export function buildDueNotifications(candidates, {
             type: "message",
             chatId,
             text: [
-              "📹 Из архива охраны извлекли запись камеры H-3 в служебном коридоре.",
+              "Помнишь запись из «Сан-Сола»? Время на ней расходится с показаниями Марка. Теперь нужно проверить чек.",
               "",
-              "Ты уже раскрыл Дело №01 — до финала осталось 11 вечеров (~82 ₽ за вечер). Продолжим расследование?",
+              "Впереди ещё 11 дел до разгадки исчезновения Лины. Продолжение стоит 990 ₽ — по 90 ₽ за дело. Два доступа — 1 490 ₽.",
             ].join("\n"),
-            replyMarkup: buildPayKeyboard(paymentUrl, true),
+            replyMarkup: buildPayKeyboard(pricesLink(paymentUrl, row.funnel_ref), true),
           },
         });
         continue;

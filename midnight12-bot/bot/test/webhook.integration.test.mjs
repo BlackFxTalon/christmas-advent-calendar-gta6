@@ -658,7 +658,8 @@ test("HTTP webhook: демо-дело №01 бесплатно, доступ к 
   assert.equal(paywall.status, 200);
   const paywallText = JSON.parse(telegram.calls.at(-1).init.body).text;
   assert.match(paywallText, /дело №02/u);
-  assert.match(paywallText, /https:\/\/example\.com\/buy/u);
+  const keyboard = JSON.parse(telegram.calls.at(-1).init.body).reply_markup.inline_keyboard;
+  assert.equal(keyboard[0][0].url, "https://example.com/buy");
 
   const beforeActivateCount = telegram.calls.length;
   const activated = await postUpdate(app, telegramUpdate(63, `/start ${token}`));

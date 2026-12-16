@@ -1,3 +1,5 @@
+import { postgresBox } from "./case00-store.mjs";
+import { statsSql, validRef } from "./stats.mjs";
 import { hashAccessToken, normalizeAccessToken } from "./access.mjs";
 
 const MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807n;
@@ -36,6 +38,8 @@ export function createPostgresProgressStore({
   connectionString = process.env.DATABASE_URL,
   pool: suppliedPool,
   inTransaction = false,
+  case00 = process.env.BOT_CASE00 === "1",
+  analytics = process.env.BOT_SALES_STATS === "1",
 } = {}) {
   if (!suppliedPool && !connectionString) {
     throw new Error("Set DATABASE_URL in the server environment.");
@@ -95,6 +99,7 @@ export function createPostgresProgressStore({
   }
 
   return {
+    box: case00 ? postgresBox(getPool) : undefined,
     async markCaseIssued(playerId, caseId) {
       const id = await ensurePlayer(playerId);
       const normalizedCaseId = normalizeCaseId(caseId);
@@ -302,8 +307,41 @@ export function createPostgresProgressStore({
       return { status: "not_ready" };
     },
 
-    async createPaymentOrder({ orderId, orderSecretHash, tier, amountRub }) {
+    async salesStats() {
+      if (!analytics) return null;
+      return (await (await getPool()).query(statsSql)).rows;
+    },
+
+    async salesRef(playerId) {
+      if (!analytics) return null;
+      const result = await (await getPool()).query(
+        "SELECT funnel_ref FROM public.bot_players WHERE telegram_user_id=$1 AND chat_id=$1",
+        [normalizePlayerId(playerId)],
+      );
+      return result.rows[0]?.funnel_ref;
+    },
+
+    async recordPricesVisit(ref) {
+      if (!analytics || !validRef(ref)) return;
+      await (await getPool()).query(
+        "UPDATE public.bot_players SET prices_seen_at=now() WHERE funnel_ref=$1 AND prices_seen_at IS NULL", [ref],
+      );
+    },
+
+    async createPaymentOrder({ orderId, orderSecretHash, tier, amountRub, visit, campaign }) {
       const db = await getPool();
+      const source = typeof campaign === "string" && /^src_[A-Za-z0-9_-]{1,48}$/u.test(campaign) ? campaign : null;
+      if (analytics && (validRef(visit) || source)) {
+        const result = await db.query(
+          `INSERT INTO public.bot_payment_orders
+             (order_id, order_secret_hash, tier, amount_rub, status, funnel_ref, site_campaign)
+           VALUES ($1,$2,$3,$4,'pending',
+             (SELECT funnel_ref FROM public.bot_players WHERE funnel_ref=$5 AND chat_id IS NOT NULL), $6)
+           RETURNING order_id, tier, amount_rub, status`,
+          [orderId, orderSecretHash, tier, Number(amountRub), validRef(visit) ? visit : null, validRef(visit) ? null : source],
+        );
+        return result.rows[0] ?? null;
+      }
       const result = await db.query(
         `INSERT INTO public.bot_payment_orders
            (order_id, order_secret_hash, tier, amount_rub, status)
@@ -460,7 +498,7 @@ export function createPostgresProgressStore({
           return { duplicate: true, actions };
         }
 
-        const transactionStore = createPostgresProgressStore({ pool: client, inTransaction: true });
+        const transactionStore = createPostgresProgressStore({ pool: client, inTransaction: true, analytics, case00 });
         const actions = await handler(transactionStore);
         if (!Array.isArray(actions)) throw new TypeError("The update handler must return an action array.");
         const replayableActions = actions.filter((action) => action?.type !== "callbackAck");
@@ -522,6 +560,7 @@ export function createPostgresProgressStore({
         `SELECT
            p.telegram_user_id,
            p.chat_id,
+           ${analytics ? "p.funnel_ref," : ""}
            p.marketing_opt_in,
            p.followup_3h_sent_at,
            p.followup_24h_sent_at,

@@ -181,6 +181,8 @@ export function createPaymentHandlers({
       await progressStore.createPaymentOrder({
         orderId,
         orderSecretHash,
+        visit: body?.visit,
+        campaign: body?.campaign,
         tier: tariff.tier,
         amountRub: tariff.amountRub,
       });

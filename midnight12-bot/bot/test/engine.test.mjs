@@ -103,12 +103,13 @@ test("каждое дело принимает свой канонический
   }
 });
 
-test("/start показывает команды бота и объясняет сохранение прогресса", async () => {
-  const [reply] = await run(message("/start"));
+test("/start сразу выдаёт материалы без повторного запуска и покупки", async () => {
+  const [reply, ...items] = await run(message("/start"), {paymentUrl:"https://example.com/pay"});
   assert.match(reply.text, /12 дней до полуночи/u);
   assert.match(reply.text, /Прогресс сохраняется автоматически/u);
-  assert.equal(reply.replyMarkup.inline_keyboard.length, 3);
-  assert.equal(reply.replyMarkup.inline_keyboard[1][0].callback_data, "ar:l:all:0");
+  assert.deepEqual(reply.replyMarkup.inline_keyboard.flat().map(b => b.callback_data), ["help"]);
+  assert.deepEqual(items.map(a => a.type), ["video","voice","photo","message"]);
+  assert.match(items.at(-1).text, /Во сколько началась запись/u);
 });
 
 test("/case 1 выдаётся в тестовом режиме с видео-брифингом, аудиоуликой, карточкой и текстом", async () => {

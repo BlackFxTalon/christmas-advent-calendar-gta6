@@ -131,16 +131,24 @@ test("дело №01 остаётся бесплатным демо, а дело
   const firstMsg = first.find((a) => a.type === "message");
   assert.match(firstMsg.text, /ДЕЛО № 01/u);
   const solved = await handleUpdate(msg("23:30:55", { replyTo: firstMsg.text }), opts);
-  // Immediate paywall arrives right after solving Case #01!
-  assert.equal(solved.length, 2);
-  assert.match(solved[1].text, /990 ₽/u);
-  assert.match(solved[1].text, /https:\/\/example\.com\/pay/u);
-  assert.equal(solved[1].replyMarkup.inline_keyboard[0][0].url, "https://example.com/pay");
+  assert.deepEqual(solved.map(a => a.type), ["message", "photo", "message"]);
+  assert.match(solved[0].text, /1 из 12/u);
+  assert.match(solved[1].caption, /Часы спешат/u);
+  assert.equal(solved[1].filePath, "public/evidence/receipt-teaser.png");
+  assert.match(solved[2].text, /990 ₽.*90 ₽ за дело/u);
+  assert.match(solved[2].text, /1 490 ₽/u);
+  const buttons = solved[2].replyMarkup.inline_keyboard.flat();
+  assert.deepEqual(buttons.slice(0, 2).map(b => b.url), [opts.paymentUrl, opts.paymentUrl]);
+  assert.deepEqual(buttons.slice(2).map(b => b.callback_data), ["gift_help", "optin_reminders", "activate_help"]);
+  const [, gift] = await handleUpdate({callback_query: {
+    id: "gift", from: {id: 1001}, message: msg("").message, data: buttons[2].callback_data,
+  }}, opts);
+  assert.match(gift.text, /Не активируй/u);
+  assert.equal(gift.replyMarkup.inline_keyboard[0][0].url, opts.paymentUrl);
 
   const [paywall] = await handleUpdate(msg("/today"), opts);
   assert.match(paywall.text, /дело №02/u);
-  assert.match(paywall.text, /https:\/\/example\.com\/pay/u);
-  assert.match(paywall.text, /\/activate/u);
+  assert.deepEqual(paywall.replyMarkup, solved[2].replyMarkup);
 
   const activatedActions = await handleUpdate(msg(`/start ${token}`), opts);
   assert.match(activatedActions[0].text, /активирован/u);
@@ -266,4 +274,14 @@ test("утилита set-webhook нормализует HTTPS URL и разби�
   assert.equal(parsed.action, "set");
   assert.equal(parsed.url, "https://bot.example.com");
   assert.equal(parsed.dropPending, true);
+});
+
+test("уже активированный игрок после первого дела не получает рекламу покупки", async () => {
+  const token = generateAccessToken();
+  const opts = { requireAccess: true, paymentUrl: "https://example.com/pay", progressStore: createMemoryAccessStore([token]) };
+  await handleUpdate(msg(`/start ${token}`), opts);
+  const actions = await handleUpdate(msg("23:30:55"), opts);
+  assert.equal(actions.length, 1);
+  assert.match(actions[0].text, /1 из 12/u);
+  assert.equal(actions[0].replyMarkup.inline_keyboard[0][0].callback_data, "today");
 });

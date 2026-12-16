@@ -199,6 +199,15 @@ export function createBotServer({
     if (request.method === "GET" && pathname === "/health") {
       return sendJson(response, 200, { ok: true, service: "12-days-telegram-bot" });
     }
+    if (request.method === "POST" && pathname === "/payments/visit") {
+      try {
+        const body = await readJsonBody(request);
+        await store.recordPricesVisit?.(body?.visit);
+        return sendJson(response, 200, { ok: true });
+      } catch {
+        return sendJson(response, 400, { ok: false });
+      }
+    }
     if (request.method === "POST" && pathname === "/payments/create") {
       try {
         const body = await readJsonBody(request);

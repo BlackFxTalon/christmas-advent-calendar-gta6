@@ -98,7 +98,7 @@ function openNotice({ title, message, ctaText = 'Написать в Telegram', 
         const res = await fetch('/payments/create', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ tier: checkoutTier, email }),
+          body: JSON.stringify({ ...window.midnightAttribution, tier: checkoutTier, email }),
         });
         const data = await res.json().catch(() => null);
         if (res.ok && data?.confirmationUrl) {

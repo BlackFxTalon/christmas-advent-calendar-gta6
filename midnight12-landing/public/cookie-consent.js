@@ -2,10 +2,22 @@
   const STORAGE_KEY = 'midnight12_cookie_consent';
   const METRIKA_ID = 114861342;
   let metrikaLoaded = false;
+  // Strip the opaque reference before loading third-party analytics.
+  const ref = location.hash.match(/^#prices\?visit=([0-9a-f-]{36})$/)?.[1];
+  if (ref) history.replaceState(history.state, '', location.pathname + location.search + '#prices');
 
   function initYandexMetrika() {
     if (metrikaLoaded) return;
     metrikaLoaded = true;
+    const params = new URLSearchParams(location.search);
+    const campaign = (params.get('utm_campaign') || params.get('utm_source') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
+    window.midnightAttribution = ref ? { visit: ref } : campaign ? { campaign: 'src_' + campaign } : {};
+    if (ref) {
+      fetch('/payments/visit', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ visit: ref }), keepalive: true,
+      }).catch(() => {});
+    }
     (function (m, e, t, r, i, k, a) {
       m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); };
       m[i].l = 1 * new Date();
@@ -59,7 +71,7 @@
       <div class="cookie-banner__body">
         <p class="cookie-banner__title">Файлы cookie и Яндекс.Метрика</p>
         <p class="cookie-banner__text">
-          Мы используем файлы cookie и сервис веб-аналитики <strong>Яндекс.Метрика</strong> (включая Вебвизор) для анализа посещаемости и улучшения сайта.
+          Мы используем файлы cookie и сервис веб-аналитики <strong>Яндекс.Метрика</strong> (включая Вебвизор) для анализа посещаемости, переходов из бота и связи заказов с источником перехода.
           Нажимая «Принять», вы даёте согласие на обработку аналитических cookie. Подробнее — в
           <a href="/privacy.html">Политике обработки персональных данных</a>
           (<a href="/docs/privacy.pdf" target="_blank" rel="noopener noreferrer">PDF</a>).
