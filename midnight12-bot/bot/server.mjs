@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { timingSafeEqual } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createFunnelTracker, validRef } from "./stats.mjs";
 import { handleUpdate } from "./engine.mjs";
 import { createPostgresProgressStore } from "./progress-store.mjs";
 import { createPaymentHandlers } from "./payments.mjs";
@@ -131,7 +132,7 @@ async function editMessage(action, token) {
   return result;
 }
 
-async function dispatch(actions, token) {
+async function dispatch(actions, token, track, received) {
   for (const action of actions) {
     if (action.type === "callbackAck") {
       await callTelegram("answerCallbackQuery", {
@@ -154,6 +155,7 @@ async function dispatch(actions, token) {
         disable_web_page_preview: true,
       }, token);
     }
+    track?.(action, received);
   }
 }
 
@@ -170,6 +172,7 @@ export function createBotServer({
   paymentUrl = process.env.PAYMENT_URL || "",
   timeZone = process.env.BOT_TIME_ZONE || "Europe/Moscow",
   getNow = () => new Date(),
+  track = process.env.BOT_SALES_STATS === "1" ? createFunnelTracker() : undefined,
   yooKassaShopId = process.env.YOOKASSA_SHOP_ID || "",
   yooKassaSecretKey = process.env.YOOKASSA_SECRET_KEY || "",
   publicBaseUrl = process.env.PUBLIC_BASE_URL || "https://midnight12case.ru",
@@ -194,6 +197,7 @@ export function createBotServer({
   });
 
   return createServer(async (request, response) => {
+    const received = Date.now();
     const parsedUrl = new URL(request.url, "http://localhost");
     const pathname = parsedUrl.pathname;
     if (request.method === "GET" && pathname === "/health") {
@@ -203,6 +207,10 @@ export function createBotServer({
       try {
         const body = await readJsonBody(request);
         await store.recordPricesVisit?.(body?.visit);
+        if (validRef(body?.visit)) {
+          const tier = ["standard", "archive"].includes(body.tier) ? body.tier : "overview";
+          track?.({ event: "prices_" + tier }, received);
+        }
         return sendJson(response, 200, { ok: true });
       } catch {
         return sendJson(response, 400, { ok: false });
@@ -263,7 +271,7 @@ export function createBotServer({
           progressStore: transactionStore,
         }),
       );
-      await dispatch(result.actions, token);
+      await dispatch(result.actions, token, track, received);
       await store.markUpdateDelivered(update.update_id);
       return sendJson(response, 200, { ok: true, duplicate: result.duplicate });
     } catch (error) {

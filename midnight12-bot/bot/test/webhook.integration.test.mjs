@@ -676,3 +676,36 @@ test("HTTP webhook: демо-дело №01 бесплатно, доступ к 
   const case02Message = telegram.calls.slice(-2).find((call) => call.method === "sendMessage");
   assert.match(JSON.parse(case02Message.init.body).text, /ДЕЛО № 02/u);
 });
+
+test("путь от вопроса до оплаты без отправки вложений при старте", async (t) => {
+  const telegram = installTelegramMock();
+  const events = [];
+  const app = await startServer(createIntegrationPool(), {
+    previewMode: false, requireAccess: true, paymentUrl: "https://example.com/#prices",
+    track: (action) => { if (action.event) events.push(action.event); },
+  });
+  t.after(async () => { telegram.restore(); await app.close(); });
+  const start = telegramUpdate(100, "/start src_ig_reel01");
+  await postUpdate(app, start);
+  await postUpdate(app, start);
+  assert.deepEqual(telegram.calls.map(c => c.method), ["sendMessage"]);
+  const first = JSON.parse(telegram.calls[0].init.body);
+  const data = first.reply_markup.inline_keyboard[0][0].callback_data;
+  await postUpdate(app, { update_id: 101, callback_query: {
+    id: "ev", data, message: {chat: start.message.chat, message_id: 500}, from: start.message.from,
+  } });
+  assert.deepEqual(telegram.calls.slice(1).map(c => c.method), ["answerCallbackQuery","sendVideo","sendVoice","sendPhoto"]);
+  const caption = telegram.calls.at(-1).init.body.get("caption");
+  for (const [id, text] of [[102,"23.30.55"], [103,"23:30:55"]]) {
+    const update = telegramUpdate(id, text);
+    update.message.reply_to_message = {from:{is_bot:true}, caption};
+    assert.equal((await postUpdate(app, update)).status, 200);
+  }
+  assert.deepEqual(events, ["question","evidence","invalid_format","solved","paywall"]);
+  const result = JSON.parse(telegram.calls.at(-3).init.body);
+  const share = new URL(result.reply_markup.inline_keyboard[0][0].url);
+  assert.match(share.searchParams.get("text"), /Попыток — 1\. Подсказок — 0\./u);
+  const buttons = JSON.parse(telegram.calls.at(-1).init.body).reply_markup.inline_keyboard;
+  assert.equal(buttons[0][0].url, "https://example.com/?tier=standard#prices");
+  assert.equal(buttons[1][0].url, "https://example.com/?tier=archive#prices");
+});

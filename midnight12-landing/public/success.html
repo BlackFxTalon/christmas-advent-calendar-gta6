@@ -17,10 +17,10 @@
       <h1>Как активировать доступ</h1>
       <p class="legal-page__notice">Спасибо за покупку! Доступ к расследованию «12 дней до полуночи» активируется по одноразовой ссылке или коду вида <code>p_…</code>.</p>
 
-      <section id="order-box" hidden style="margin:24px 0 32px;padding:24px;border:1px solid rgba(57,222,214,.55);background:#0d1f28;display:grid;gap:14px">
+      <section id="order-box" hidden style="margin:24px 0 32px;padding:24px;border:1px solid rgba(57,222,214,.55);background:#0d1f28;gap:14px">
         <p class="eyebrow" style="margin:0">ВАШ ДОСТУП</p>
         <p id="order-status-text" style="margin:0;color:#e6eef0">Проверяем подтверждение оплаты…</p>
-        <div id="order-ready" hidden style="display:grid;gap:14px">
+        <div id="order-ready" hidden style="gap:14px">
           <div id="order-passes-list" style="display:grid;gap:14px"></div>
           <p style="margin:0;font-size:12px;color:#8fa7a8">Если покупали доступ в подарок — не нажимайте кнопку активации сами, просто скопируйте ссылку и отправьте получателю.</p>
         </div>
@@ -57,6 +57,7 @@
         const readyBlock = document.getElementById('order-ready');
         const passesList = document.getElementById('order-passes-list');
         box.hidden = false;
+        box.style.display = 'grid';
 
         function renderPasses(passes) {
           passesList.innerHTML = '';
@@ -94,8 +95,19 @@
             copyBtn.style.cssText = 'margin-left:10px;padding:4px 10px;background:transparent;border:1px solid rgba(57,222,214,.45);color:#6bf3dc;cursor:pointer;font-size:12px';
             copyBtn.textContent = isDuo && index === 1 ? 'Скопировать ссылку для второго игрока' : 'Скопировать ссылку';
             copyBtn.onclick = async () => {
-              await navigator.clipboard.writeText(pass.deepLink).catch(() => {});
-              copyBtn.textContent = 'Ссылка скопирована ✓';
+              try {
+                await navigator.clipboard.writeText(pass.deepLink);
+                copyBtn.textContent = 'Ссылка скопирована ✓';
+              } catch {
+                const manual = document.createElement('input');
+                manual.readOnly = true;
+                manual.value = pass.deepLink;
+                manual.style.width = '100%';
+                manual.setAttribute('aria-label', 'Ссылка для ручного копирования');
+                copyBtn.replaceWith('Скопируйте ссылку вручную и перешлите получателю', manual);
+                manual.focus();
+                manual.select();
+              }
             };
             codeRow.append('Одноразовый код: ', codeEl, copyBtn);
             card.appendChild(codeRow);
@@ -126,6 +138,7 @@
                 : 'Оплата подтверждена! Сохраните или сразу откройте вашу одноразовую ссылку:';
               renderPasses(passes);
               readyBlock.hidden = false;
+              readyBlock.style.display = 'grid';
               return;
             }
             if (data.status === 'canceled') {

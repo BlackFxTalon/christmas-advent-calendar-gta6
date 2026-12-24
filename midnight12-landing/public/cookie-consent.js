@@ -15,7 +15,7 @@
     if (ref) {
       fetch('/payments/visit', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ visit: ref }), keepalive: true,
+        body: JSON.stringify({ visit: ref, tier: params.get("tier") }), keepalive: true,
       }).catch(() => {});
     }
     (function (m, e, t, r, i, k, a) {

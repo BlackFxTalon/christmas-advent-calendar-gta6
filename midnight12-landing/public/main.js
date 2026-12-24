@@ -194,6 +194,21 @@ document.querySelectorAll('[data-action]').forEach((element) => {
   }
 });
 
+// Open the chosen tariff without starting a payment. Closing the form restores the price comparison.
+const selectedTier = new URLSearchParams(location.search).get('tier');
+if ((selectedTier === 'standard' || selectedTier === 'archive') && location.hash === '#prices') {
+  const button = document.querySelector('[data-action="buy-' + selectedTier + '"]');
+  if (button && !ACTION_MAP['buy-' + selectedTier].url) {
+    button.click();
+    const changeTier = dialog.querySelector('.notice__ok');
+    changeTier.textContent = 'Изменить тариф';
+    dialog.addEventListener('close', () => {
+      changeTier.textContent = 'Закрыть';
+      document.querySelector('#prices')?.scrollIntoView({ behavior: 'instant' });
+    }, { once: true });
+  }
+}
+
 // 5. Статус старта (открыто сразу с даты активации)
 const countdown = document.querySelector('#countdown-value');
 if (countdown) {

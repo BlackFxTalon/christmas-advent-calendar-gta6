@@ -1,5 +1,5 @@
 import { handleBox } from "./case00.mjs";
-import { pricesLink, report } from "./stats.mjs";
+import { pricesLink, tierLink, report } from "./stats.mjs";
 import { CASES, getCaseById } from "./cases.mjs";
 import { handleArchiveCommand, handleArchiveCallback } from "./archive.mjs";
 import { ACCESS_TOKEN_PREFIX } from "./access.mjs";
@@ -17,7 +17,6 @@ const HELP_TEXT = [
   "/archive — архив уже открытых дел и улик",
   "/activate <код> — активировать оплаченный или подарочный доступ",
   "/hint 1 — запросить первую подсказку к делу 1 (или нажать кнопку под делом)",
-  "/case 1 — открыть дело вручную только в закрытом тестовом режиме",
   "",
   "Чтобы дать ответ, просто напиши его в чат (если открыто одно дело) или ответь на сообщение с загадкой.",
   "Дело №01 доступно сразу бесплатно. После активации доступа Дело №02 открывается сразу, а остальные — по одному каждый день.",
@@ -191,8 +190,14 @@ function getPlayerId(update) {
 }
 
 function parseCaseId(text) {
-  const match = String(text ?? "").match(/ДЕЛО\s*№\s*0?(\d{1,2})/iu);
+  const match = String(text ?? "").match(/ДЕЛ[ОУ]\s*№\s*0?(\d{1,2})/iu);
   return match ? Number(match[1]) : null;
+}
+
+function replyCase(message) {
+  // Captions sent before the first case had numbered media.
+  if (/^(?:🕶 Входящее видео · Анонимный информатор|🎙 Запись с автоответчика Лины)/u.test(message?.caption ?? "")) return 1;
+  return parseCaseId(message?.text ?? message?.caption);
 }
 
 function hintKeyboard(caseId, nextStep) {
@@ -219,8 +224,7 @@ function caseMessage(item) {
   ].join("\n");
 }
 
-async function issueCase(chatId, playerId, item, progressStore) {
-  await progressStore.markCaseIssued(playerId, item.id);
+function evidence(chatId, item) {
   const actions = [];
   if (item.video) {
     actions.push({
@@ -246,6 +250,28 @@ async function issueCase(chatId, playerId, item, progressStore) {
       caption: `Улики к делу №${String(item.id).padStart(2, "0")}`,
     });
   }
+  return actions;
+}
+
+async function issueCase(chatId, playerId, item, progressStore, compact = false) {
+  await progressStore.markCaseIssued(playerId, item.id);
+  if (compact && item.id === 1) {
+    return [{
+      type: "message", chatId, event: "question",
+      text: [
+        "🗂 ДЕЛО № 01 · Пять минут тишины",
+        "Певица Лина Вэйл исчезла. Менеджер уверяет, что она ушла из бара до 23:30.",
+        "На автоответчике Лины записан весь трек из бара, без пауз. Он длился 5 минут 5 секунд. Последняя нота прозвучала в 23:36:00.",
+        "Во сколько началась запись? Пришли время прямо в чат, например 21:15:00.",
+        "Первое дело бесплатно. Прогресс сохраняется автоматически.",
+      ].join("\n\n"),
+      replyMarkup: { inline_keyboard: [
+        [{ text: "📁 Улики", callback_data: "evidence:1" }, { text: "💡 Подсказка", callback_data: "hint:1:1" }],
+        [{ text: "❓ Как играть", callback_data: "help" }],
+      ] },
+    }];
+  }
+  const actions = evidence(chatId, item);
   actions.push({
     type: "message",
     chatId,
@@ -291,13 +317,13 @@ function paywallMessage(chatId, nextCaseId, paymentUrl) {
   ];
   const keyboard = [];
   if (paymentUrl) {
-    keyboard.push([{ text: "🔓 Продолжить — 990 ₽", url: paymentUrl }]);
-    keyboard.push([{ text: "👥 Для двоих — 1 490 ₽", url: paymentUrl }]);
+    keyboard.push([{ text: "🔓 Продолжить — 990 ₽", url: tierLink(paymentUrl, "standard") }]);
+    keyboard.push([{ text: "👥 Для двоих — 1 490 ₽", url: tierLink(paymentUrl, "archive") }]);
     keyboard.push([{ text: "🎁 Как подарить игру", callback_data: "gift_help" }]);
   }
   keyboard.push([{ text: "🔔 До двух напоминаний о деле №02", callback_data: "optin_reminders" }]);
   keyboard.push([{ text: "🔑 У меня уже есть код доступа", callback_data: "activate_help" }]);
-  return chatMessage(chatId, lines.join("\n"), { inline_keyboard: keyboard });
+  return [{ type: "message", chatId, event: "paywall", text: lines.join("\n"), replyMarkup: { inline_keyboard: keyboard } }];
 }
 
 async function resolveNextCaseState(playerId, {
@@ -417,7 +443,19 @@ async function issueToday(chatId, playerId, context) {
       "Все 12 дел расследования уже раскрыты. Пересмотреть улики можно в /archive, а статистику — в /progress.",
     );
   }
-  return issueCase(chatId, playerId, getCaseById(state.caseId), progressStore);
+  return issueCase(chatId, playerId, getCaseById(state.caseId), progressStore, true);
+}
+
+function challengeKeyboard(row) {
+  if (row?.status !== "completed") return;
+  const text = [
+    "🕵️ Первое дело «12 дней до полуночи» раскрыто!",
+    `Попыток — ${row.attempts_count}. Подсказок — ${row.hints_used}.`,
+    "Сможешь лучше? Первое дело бесплатное. Давай сравним результаты через /progress!",
+  ].join("\n");
+  const link = "https://t.me/midnight12_case_bot?start=src_friend_case01";
+  const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
+  return { inline_keyboard: [[{ text: "🏆 Вызвать друга", url }]] };
 }
 
 function formatProgress(rows) {
@@ -445,11 +483,17 @@ async function handleCallback(update, options) {
   const ack = { type: "callbackAck", callbackQueryId: query.id };
   const playerId = getPlayerId(update);
 
+  if (query.data === "evidence:1") {
+    if (!playerId || !await isCaseUnlockedForPlayer(playerId, 1, options.progressStore, false)) {
+      return [{ ...ack, text: "Сначала открой дело через /today" }];
+    }
+    return [{ ...ack, event: "evidence", chatId }, ...evidence(chatId, getCaseById(1))];
+  }
   if (query.data === "today") {
     if (!playerId) return [ack, ...missingPlayerMessage(chatId)];
     return [ack, ...await issueToday(chatId, playerId, options)];
   }
-  if (query.data === "help") return [ack, ...chatMessage(chatId, HELP_TEXT)];
+  if (query.data === "help") return [{ ...ack, event: "help", chatId }, ...chatMessage(chatId, HELP_TEXT)];
   if (query.data === "buy") {
     return [ack, ...paywallMessage(chatId, 2, options.paymentUrl)];
   }
@@ -514,7 +558,7 @@ async function handleCallback(update, options) {
   await options.progressStore.recordHint(playerId, item.id, step);
   const text = `Подсказка ${step} из 3 · дело №${String(item.id).padStart(2, "0")}\n\n${item.hints[step - 1]}`;
   const markup = step < 3 ? hintKeyboard(item.id, step + 1) : undefined;
-  return [ack, ...chatMessage(chatId, text, markup)];
+  return [{ ...ack, event: "hint", chatId }, ...chatMessage(chatId, text, markup)];
 }
 
 export async function handleUpdate(update, {
@@ -612,7 +656,8 @@ export async function handleUpdate(update, {
     ].join("\n");
     const welcomeActions = chatMessage(chatId, welcome, START_KEYBOARD);
     if (message.chat.type === "private" && playerId) {
-      return [...welcomeActions, ...await issueToday(chatId, playerId, context)];
+      const today = await issueToday(chatId, playerId, context);
+      return today[0]?.event === "question" ? today : [...welcomeActions, ...today];
     }
     return welcomeActions;
   }
@@ -626,7 +671,8 @@ export async function handleUpdate(update, {
       return chatMessage(chatId, "Для приватности прогресс можно посмотреть только в личном чате с ботом.");
     }
     if (!playerId) return missingPlayerMessage(chatId);
-    return chatMessage(chatId, formatProgress(await progressStore.getProgress(playerId)));
+    const rows = await progressStore.getProgress(playerId);
+    return chatMessage(chatId, formatProgress(rows), challengeKeyboard(rows.find(row => Number(row.case_id) === 1)));
   }
 
   if (name === "archive") {
@@ -651,7 +697,7 @@ export async function handleUpdate(update, {
   }
 
   if (name === "hint") {
-    const replyCaseId = parseCaseId(message.reply_to_message?.text);
+    const replyCaseId = replyCase(message.reply_to_message);
     const parsedArgs = args.match(/^(\d{1,2})(?:\s+(\d))?$/u);
     const id = replyCaseId ?? (parsedArgs ? Number(parsedArgs[1]) : null);
     const step = parsedArgs?.[2] ? Number(parsedArgs[2]) : 1;
@@ -663,7 +709,7 @@ export async function handleUpdate(update, {
     }
     await progressStore.recordHint(playerId, item.id, step);
     const markup = step < 3 ? hintKeyboard(item.id, step + 1) : undefined;
-    return chatMessage(chatId, `Подсказка ${step} из 3 · дело №${String(item.id).padStart(2, "0")}\n\n${item.hints[step - 1]}`, markup);
+    return [{ type: "message", event: "hint", chatId, text: `Подсказка ${step} из 3 · дело №${String(item.id).padStart(2, "0")}\n\n${item.hints[step - 1]}`, replyMarkup: markup }];
   }
 
   let targetCaseId = null;
@@ -671,7 +717,7 @@ export async function handleUpdate(update, {
     if (message.reply_to_message?.from?.is_bot === false) {
       return chatMessage(chatId, "Ответь именно на сообщение бота с загадкой, чтобы я засчитал решение.");
     }
-    targetCaseId = parseCaseId(message.reply_to_message?.text);
+    targetCaseId = replyCase(message.reply_to_message);
     if (!targetCaseId) {
       return chatMessage(chatId, "Чтобы я понял, к какому делу относится ответ, ответь на сообщение с загадкой. Команды: /today, /progress, /help.");
     }
@@ -694,20 +740,25 @@ export async function handleUpdate(update, {
   }
 
   const result = evaluateAnswer(item, text);
-  if (result.status === "invalid") return chatMessage(chatId, result.message);
-  await progressStore.recordAttempt(playerId, item.id, result.correct);
+  if (result.status === "invalid") {
+    return [{ type: "message", chatId, text: result.message, caseId: item.id, event: "invalid_format" }];
+  }
+  const progress = await progressStore.recordAttempt(playerId, item.id, result.correct);
 
   const actions = chatMessage(chatId, result.message);
+  actions[0].caseId = item.id;
+  actions[0].event = result.correct ? "solved" : "wrong_answer";
   if (result.correct) {
     if (item.id === 1) {
       actions[0].text = `✅ Дело №01 раскрыто\n▰▱▱▱▱▱▱▱▱▱▱▱  1 из 12\n\n${result.message}`;
+      if (message.chat.type === "private") actions[0].replyMarkup = challengeKeyboard(progress);
     }
     if (item.completionVoice) {
       const shareText = encodeURIComponent("Я раскрыл дело Верде-Бей в интерактивном детективе «12 дней до полуночи»! Попробуй Дело №01 бесплатно:");
       const shareUrl = `https://t.me/share/url?url=${encodeURIComponent("https://t.me/midnight12_case_bot?start=src_share")}&text=${shareText}`;
       const finaleButtons = [
         [paymentUrl
-          ? { text: "🎁 Подарить игру другу — 990 ₽", url: paymentUrl }
+          ? { text: "🎁 Подарить игру другу — 990 ₽", url: tierLink(paymentUrl, "standard") }
           : { text: "🎁 Подарить игру другу — 990 ₽", callback_data: "buy" }],
         [{ text: "📤 Поделиться результатом", url: shareUrl }],
       ];

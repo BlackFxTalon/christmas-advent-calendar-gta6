@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { handleUpdate } from "../engine.mjs";
-import { report, pricesLink } from "../stats.mjs";
+import { report, pricesLink, tierLink, createFunnelTracker } from "../stats.mjs";
 
 const ref = "12345678-4321-4321-4321-123456789abc";
 test("статистика только для владельца в личном чате", async (t) => {
@@ -57,4 +57,28 @@ test("лендинг скрывает метку до счётчика и пер
     assert.equal(window.midnightAttribution?.visit,choice==="accepted" ? ref : undefined);
     assert.deepEqual(calls,choice==="accepted" ? [["/payments/visit",ref]] : []);
   }
+});
+
+test("выбор тарифа сохраняет метку и якорь, работает без аналитики", () => {
+  for (const tier of ["standard", "archive"]) {
+    for (const visit of [null, ref]) {
+      const link = new URL(tierLink(pricesLink("https://midnight12case.ru/#prices", visit), tier));
+      assert.equal(link.searchParams.get("tier"), tier);
+      assert.equal(link.hash, visit ? "#prices?visit=" + ref : "#prices");
+    }
+  }
+});
+
+test("воронка фиксирует первое действие один раз и не пишет личные данные", () => {
+  const logs = [];
+  const track = createFunnelTracker(line => logs.push(JSON.parse(line.slice(12))));
+  const action = { chatId: 12345, text: "private" };
+  track({...action, event: "question"}, 1000, 1700);
+  track({...action, event: "invalid_format"}, 2700, 2800);
+  track({...action, event: "solved"}, 3100, 3400);
+  assert.deepEqual(logs, [
+    {event:"question",deliveryMs:700},
+    {event:"invalid_format",deliveryMs:100,firstActionMs:1000},
+    {event:"solved",deliveryMs:300},
+  ]);
 });

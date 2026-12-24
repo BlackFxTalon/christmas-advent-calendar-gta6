@@ -1,0 +1,19 @@
+[Unit]
+Description=Midnight12 VK public replies
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=midnight12-vk
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/midnight12-vk
+ExecStart=/usr/bin/node /opt/midnight12-vk/vk-replies.mjs
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

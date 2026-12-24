@@ -103,13 +103,45 @@ test("каждое дело принимает свой канонический
   }
 });
 
-test("/start сразу выдаёт материалы без повторного запуска и покупки", async () => {
-  const [reply, ...items] = await run(message("/start"), {paymentUrl:"https://example.com/pay"});
-  assert.match(reply.text, /12 дней до полуночи/u);
-  assert.match(reply.text, /Прогресс сохраняется автоматически/u);
-  assert.deepEqual(reply.replyMarkup.inline_keyboard.flat().map(b => b.callback_data), ["help"]);
-  assert.deepEqual(items.map(a => a.type), ["video","voice","photo","message"]);
-  assert.match(items.at(-1).text, /Во сколько началась запись/u);
+test("первое сообщение содержит вопрос, улики отправляются только по кнопке", async () => {
+  const progressStore = createMemoryProgressStore();
+  const tap = () => run({ callback_query: {
+    id: "ev", data: "evidence:1", from: { id: 1001 }, message: message("").message,
+  } }, { progressStore });
+  assert.equal((await tap()).length, 1);
+  const items = await run(message("/start src_ig_reel01"), { progressStore });
+  assert.equal(items.length, 1);
+  assert.match(items[0].text, /Во сколько началась запись/u);
+  assert.deepEqual(items[0].replyMarkup.inline_keyboard.flat().map(b => b.callback_data), ["evidence:1", "hint:1:1", "help"]);
+  const [, ...media] = await tap();
+  assert.deepEqual(media.map(a => a.type), ["video","voice","photo"]);
+  for (const caption of [...media.map(a => a.caption), "🎙 Запись с автоответчика Лины · обрыв в 23:36:00", "🕶 Входящее видео · Анонимный информатор"]) {
+    const store = createMemoryProgressStore();
+    await run(message("/start"), {progressStore: store});
+    const reply = message("23:30:55", { reply_to_message: { from: { is_bot: true }, caption } });
+    assert.equal((await run(reply, { progressStore: store }))[0].event, "solved");
+    assert.equal(store.snapshot("1001", 1).status, "completed");
+  }
+});
+
+test("вызов друга после решения содержит результат без разгадки и доступен повторно из /progress", async () => {
+  const progressStore = createMemoryProgressStore();
+  const send = async text => (await run(message(text), { progressStore, requireAccess: true }))[0];
+  await send("/start");
+  assert.equal((await send("/progress")).replyMarkup, undefined);
+  await send("/hint 1");
+  await send("23.30.55");
+  assert.equal((await send("23:36")).replyMarkup, undefined);
+  const solved = await send("23:30:55");
+  const button = solved.replyMarkup.inline_keyboard[0][0];
+  assert.equal(button.text, "🏆 Вызвать друга");
+  const share = new URL(button.url);
+  assert.equal(share.origin + share.pathname, "https://t.me/share/url");
+  assert.equal(share.searchParams.get("url"), "https://t.me/midnight12_case_bot?start=src_friend_case01");
+  const text = share.searchParams.get("text");
+  assert.match(text, /Попыток — 2\. Подсказок — 1\./u);
+  assert.doesNotMatch(text, /23:30|23:31|1001|funnel_ref/);
+  assert.deepEqual((await send("/progress")).replyMarkup, solved.replyMarkup);
 });
 
 test("/case 1 выдаётся в тестовом режиме с видео-брифингом, аудиоуликой, карточкой и текстом", async () => {
@@ -262,7 +294,7 @@ test("/today сразу открывает демо-дело №01 в любую
   const reply = actions.find((a) => a.type === "message");
   const photo = actions.find((a) => a.type === "photo");
   assert.match(reply.text, /ДЕЛО № 01/u);
-  assert.equal(photo.type, "photo");
+  assert.equal(photo, undefined);
 });
 
 test("раскрытие финала дела №12 присылает голосовое сообщение Лины", async () => {

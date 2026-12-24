@@ -1,4 +1,4 @@
-import { pricesLink } from "./stats.mjs";
+import { pricesLink, tierLink } from "./stats.mjs";
 import { getCaseById } from "./cases.mjs";
 import { getPersonalUnlockedCaseId } from "./engine.mjs";
 
@@ -18,9 +18,9 @@ function getLocalHour(date, timeZone) {
 function buildPayKeyboard(paymentUrl, includeGift = false) {
   const rows = [];
   if (paymentUrl) {
-    rows.push([{ text: "🔓 Продолжить расследование — 990 ₽", url: paymentUrl }]);
+    rows.push([{ text: "🔓 Продолжить расследование — 990 ₽", url: tierLink(paymentUrl, "standard") }]);
     if (includeGift) {
-      rows.push([{ text: "👥 Для двоих (2 доступа) — 1 490 ₽", url: paymentUrl }]);
+      rows.push([{ text: "👥 Для двоих (2 доступа) — 1 490 ₽", url: tierLink(paymentUrl, "archive") }]);
     }
   } else {
     rows.push([{ text: "🔓 Продолжить расследование — 990 ₽", callback_data: "buy" }]);

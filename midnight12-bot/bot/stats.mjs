@@ -1,5 +1,12 @@
 export const validRef = value => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(value);
 
+export function tierLink(url, tier) {
+  if (!/#prices(?:\?|$)/u.test(url)) return url;
+  const target = new URL(url);
+  target.searchParams.set("tier", tier);
+  return target.href;
+}
+
 export function pricesLink(url, ref) {
   if (!validRef(ref) || !url.endsWith("#prices")) return url;
   return url + "?visit=" + ref;
@@ -70,4 +77,24 @@ export function report(rows, page = 1, prologue = []) {
   if (page < pages) lines.push("", "Далее /stats " + (page+1));
   lines.push("", "Учитываются подтверждённые оплаты до возвратов. Метки сайта учитываются с согласия. Пересланная ссылка сохраняет источник.");
   return lines.join("\n");
+}
+
+// Only timestamps stay in process memory, keyed by chat. Never log the key or message text.
+export function createFunnelTracker(write = console.info) {
+  const waiting = new Map();
+  return (action, received, sent = Date.now()) => {
+    const { event, chatId } = action;
+    if (!event) return;
+    const data = { event, caseId: action.caseId, deliveryMs: Math.max(0, sent - received) };
+    if (event === "question") {
+      waiting.delete(chatId);
+      if (waiting.size >= 10000) waiting.delete(waiting.keys().next().value);
+      waiting.set(chatId, sent);
+    } else if (waiting.has(chatId)) {
+      const elapsed = received - waiting.get(chatId);
+      waiting.delete(chatId);
+      if (elapsed >= 0 && elapsed < 86400000) data.firstActionMs = elapsed;
+    }
+    write("game_funnel " + JSON.stringify(data));
+  };
 }
