@@ -146,14 +146,18 @@ export async function handleArchiveCommand(message, { cases, progressStore }) {
   return [{ type: "message", chatId, text: list.text, replyMarkup: list.replyMarkup }];
 }
 
-// Нажатия кнопок архива. Навигация редактирует то же сообщение (editMessage), чтобы чат
-// не засорялся; улика отправляется новым сообщением, чтобы её можно было найти и переслать.
+// Нажатия кнопок архива. Навигация по текстовым экранам редактирует то же сообщение (editMessage),
+// чтобы чат не засорялся; если кнопка нажата под фото улики, отправляется новое сообщение,
+// так как Telegram Bot API запрещает editMessageText для медиа-сообщений.
 export async function handleArchiveCallback(query, { cases, progressStore, evidenceStore }) {
   const chatId = query.message?.chat?.id;
   const messageId = query.message?.message_id;
   const ack = { type: "callbackAck", callbackQueryId: query.id };
   const parsed = parseArchiveCallback(query.data);
   if (chatId == null || !parsed) return [ack];
+  if (query.message?.chat?.type !== "private") {
+    return [{ ...ack, text: "Архив улик доступен только в личном чате с ботом." }];
+  }
   const playerId = String(query.from?.id ?? "");
   if (!playerId) return [ack];
 
@@ -161,10 +165,18 @@ export async function handleArchiveCallback(query, { cases, progressStore, evide
   // доступ всегда перепроверяется по сохранённому прогрессу.
   const progressRows = await progressStore.getProgress(playerId);
   const rows = rowsByCase(progressRows);
-  const edit = (view) => ({ type: "editMessage", chatId, messageId, text: view.text, replyMarkup: view.replyMarkup });
+  const isMediaMessage = Boolean(
+    query.message?.photo
+    || query.message?.document
+    || query.message?.video
+    || (query.message?.caption != null && query.message?.text == null),
+  );
+  const renderView = (view) => (messageId != null && !isMediaMessage
+    ? { type: "editMessage", chatId, messageId, text: view.text, replyMarkup: view.replyMarkup }
+    : { type: "message", chatId, text: view.text, replyMarkup: view.replyMarkup });
 
   if (parsed.action === "list") {
-    return [ack, edit(buildArchiveList({ cases, progressRows, view: parsed.view, page: parsed.page }))];
+    return [ack, renderView(buildArchiveList({ cases, progressRows, view: parsed.view, page: parsed.page }))];
   }
 
   const item = cases.find((c) => c.id === parsed.caseId);
@@ -175,7 +187,7 @@ export async function handleArchiveCallback(query, { cases, progressStore, evide
 
   if (parsed.action === "case") {
     const viewed = evidenceStore ? await evidenceStore.getViewed(playerId) : new Set();
-    return [ack, edit(buildCaseView({ item, row, viewed, view: parsed.view, page: parsed.page }))];
+    return [ack, renderView(buildCaseView({ item, row, viewed, view: parsed.view, page: parsed.page }))];
   }
 
   const ev = (item.evidence ?? []).find((e) => e.id === parsed.evidenceId);

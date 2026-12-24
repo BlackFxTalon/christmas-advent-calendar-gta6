@@ -93,7 +93,8 @@ for (const item of CASES) {
     timeZone: TIME_ZONE,
     progressStore: store,
   });
-  const caseText = issued[0]?.text ?? "";
+  const caseMsg = issued.find((action) => action.type === "message");
+  const caseText = caseMsg?.text ?? "";
   check(caseText.includes(`ДЕЛО № ${String(item.id).padStart(2, "0")}`), `дело ${item.id}: заголовок не найден`);
   check(issued.some((action) => action.type === "photo"), `дело ${item.id}: нет фото-карточки`);
 
@@ -109,7 +110,10 @@ for (const item of CASES) {
     progressStore: store,
   });
   const row = store.snapshot(PLAYER_ID, item.id);
-  check(reply[0]?.text === item.correct, `дело ${item.id}: текст верного ответа не совпал`);
+  const expected = item.id === 1
+    ? `✅ Дело №01 раскрыто\n▰▱▱▱▱▱▱▱▱▱▱▱  1 из 12\n\n${item.correct}`
+    : item.correct;
+  check(reply[0]?.text === expected, `дело ${item.id}: текст верного ответа не совпал`);
   check(row?.status === "completed", `дело ${item.id}: статус ${row?.status}`);
   console.log(`  №${String(item.id).padStart(2, "0")} ${item.title} — ответ «${answer}» — ${row?.status}`);
 }
